@@ -17,6 +17,7 @@ export interface SyncedEvent {
   /** タイマー(P2-2)が time_entries と紐づける予定キー(Google予定ID or "app:<uuid>") */
   googleEventId: string;
   title: string;
+  memo?: string;
   /** UTCのISO文字列 */
   startAt: string;
   /** UTCのISO文字列 */
@@ -43,7 +44,7 @@ export async function fetchSyncedEventsInRange(
     (from, to) =>
       client
         .from("synced_events")
-        .select("id, google_event_id, title, start_at, end_at, source")
+        .select("id, google_event_id, title, memo, start_at, end_at, source")
         // 期間との重なりは範囲型の生成列で判定する。GiSTインデックスが効き、
         // 履歴全体をスキャンしなくなる(P6-2)
         .overlaps("span", toRangeLiteral(range))
@@ -59,6 +60,7 @@ export async function fetchSyncedEventsInRange(
     id: row.id as string,
     googleEventId: row.google_event_id as string,
     title: row.title as string,
+    ...(typeof row.memo === "string" ? { memo: row.memo } : {}),
     startAt: new Date(row.start_at as string).toISOString(),
     endAt: new Date(row.end_at as string).toISOString(),
     source: row.source === "app" ? "app" : "google",

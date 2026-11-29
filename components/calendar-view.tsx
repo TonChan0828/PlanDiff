@@ -1,5 +1,12 @@
 "use client";
 
+import { usePlanDrag } from "@/lib/calendar/use-plan-drag";
+import { dragPlanAction } from "@/lib/calendar/plan-drag-action";
+import { followingRuleTimes, type PlanTimes } from "@/lib/calendar/plan-drag";
+import { findOverlappingEvents } from "@/lib/calendar/overlap";
+import { PlanDragPanel, planDragLabel } from "@/components/plan-drag-panel";
+import { monthRange } from "@/lib/calendar/month";
+import { CalendarMonth } from "@/components/calendar-month";
 import { formatDurationMinutes } from "@/lib/summary/format";
 
 import {
@@ -44,6 +51,7 @@ import {
   parseISO,
   startOfDay,
   startOfWeek,
+  startOfMonth,
 } from "date-fns";
 import { jaMinimal as ja } from "@/lib/ui/ja-locale";
 import {
@@ -135,6 +143,7 @@ export type CalendarViewEvent = CalendarBlockInput & {
   googleEventId: string;
   /** 予定の由来。'app' はアプリ内作成(編集・削除可)。省略時は 'google' 扱い(P2-5) */
   source?: "google" | "app";
+  memo?: string;
 };
 
 const HOUR_PX = 56; // 1時間の高さ(375pxの1画面に約8時間)
@@ -188,6 +197,7 @@ interface CalendarViewProps {
   reviewNow?: string;
   /** オンボーディング完了直後など、初回描画で予定作成パネルを開く */
   startCreating?: boolean;
+  monthFailed?: boolean;
 }
 
 export function CalendarView({
@@ -204,6 +214,7 @@ export function CalendarView({
   pauseSuggestions = [],
   reviewNow,
   startCreating = false,
+  monthFailed = false,
 }: CalendarViewProps) {
   const router = useRouter();
 
@@ -222,7 +233,8 @@ export function CalendarView({
     [todayMs],
   );
 
-  const view: CalendarViewMode = viewParam === "week" ? "week" : "day";
+  const view: CalendarViewMode =
+    viewParam === "week" || viewParam === "month" ? viewParam : "day";
   // dateパラメータが妥当ならTZに依存せず確定する。省略・不正時はクライアントの「今日」。
   // 「dateなし=今日を見ている」ため、0時をまたぐと自動的に翌日へ切り替わる(P8-1)
   const explicitDate = useMemo(() => parseDateParam(dateParam), [dateParam]);
@@ -254,8 +266,13 @@ export function CalendarView({
   const [connectionStatus, setConnectionStatus] = useState<
     GoogleConnectionStatus | "connected"
   >(googleConnected ? "connected" : "not_connected");
+  const monthMode = view === "month";
   const weekKey = selectedDate
-    ? toDateParam(startOfWeek(selectedDate, { weekStartsOn: 1 }))
+    ? toDateParam(
+        monthMode
+          ? startOfMonth(selectedDate)
+          : startOfWeek(selectedDate, { weekStartsOn: 1 }),
+      )
     : null;
 
   useEffect(() => {
@@ -276,7 +293,11 @@ export function CalendarView({
       method: "POST",
       headers: { "content-type": "application/json" },
       // weekKey(その週の月曜)から表示週±1週間を計算する
-      body: JSON.stringify(computeSyncRange(parseDateParam(weekKey)!)),
+      body: JSON.stringify(
+        monthMode
+          ? monthRange(parseDateParam(weekKey)!)
+          : computeSyncRange(parseDateParam(weekKey)!),
+      ),
     })
       .then(async (response) => {
         if (cancelled) {
@@ -308,7 +329,7 @@ export function CalendarView({
     return () => {
       cancelled = true;
     };
-  }, [router, weekKey, syncNonce, googleEnabled]);
+  }, [router, weekKey, syncNonce, googleEnabled, monthMode]);
 
   // ---- 日付またぎ(P8-1): 表示日が翌日へ動いたらサーバーデータを取り直す ----
   // props の events / timeEntries は前日基準の取得結果のまま。同一週内の日跨ぎでは
@@ -556,11 +577,13 @@ export function CalendarView({
   };
 
   const handleOpenEditEvent = (event: CalendarViewEvent) => {
+    if (viewPending) return;
     // モバイル一覧(z-30)が編集パネルを覆わないよう先に閉じる(P16-ui)。
     setContextOpen(false);
     setEventError(null);
     const initial: AppEventPanelValues = {
       title: event.title,
+      memo: event.memo,
       startAt: event.startAt,
       endAt: event.endAt,
     };
@@ -698,6 +721,7 @@ export function CalendarView({
     setEventError(null);
     updateRecurringRuleAction(rule.id, {
       title: values.title,
+      ...(values.memo === undefined ? {} : { memo: values.memo }),
       pattern: values.pattern,
       weekdays: values.weekdays,
       startTime: values.startTime,
@@ -827,6 +851,58 @@ export function CalendarView({
   // 実績レーンの入力(確定済み+実行中)。実行中ブロックは現在時刻に依存するためハイドレーション後のみ。
   // 基準は useNowMinuteMs が返す分単位の値。Date をそのまま使うとレンダーのたびに参照が変わり
   // DayColumn のメモ化が効かないため(ブロック高さの差は1分未満=1px未満。P6-3)
+  const [draggedPlan, setDraggedPlan] = useState<{
+    event: CalendarViewEvent;
+    times: PlanTimes;
+  } | null>(null);
+  const [dragError, setDragError] = useState<string | null>(null);
+  const [dragPending, setDragPending] = useState(false);
+  const draggedRecurring = draggedPlan
+    ? parseRecurringEventId(draggedPlan.event.googleEventId)
+    : null;
+  const draggedRule = draggedRecurring
+    ? recurringRules.find((rule) => rule.id === draggedRecurring.ruleId)
+    : null;
+
+  function handlePlanDrop(event: CalendarViewEvent, times: PlanTimes) {
+    setDraggedPlan({ event, times });
+    setDragError(null);
+  }
+
+  async function handleSaveDrag(scope: "one" | "following") {
+    if (!draggedPlan || dragPending) return;
+    setDragError(null);
+    setDragPending(true);
+    try {
+      const { event, times } = draggedPlan;
+      const result = await dragPlanAction(
+        event.id,
+        { startAt: event.startAt, endAt: event.endAt },
+        times,
+        scope,
+      );
+      if (result === "ok") {
+        setDraggedPlan(null);
+        startViewUpdate(() => router.refresh());
+      } else {
+        const reasons = {
+          paused: M.planDragPaused,
+          exception: M.planDragException,
+          linked: M.planDragLinked,
+          edited: M.planDragEdited,
+          stale: M.planDragStale,
+          "invalid-time": M.planDragInvalidSeries,
+          failed: M.planDragFailed,
+        };
+        setDragError(reasons[result]);
+      }
+    } catch {
+      setDragError(M.planDragFailed);
+    } finally {
+      setDragPending(false);
+    }
+  }
+
   const actualInputs = useMemo(
     () =>
       actualBlockInputs(
@@ -849,7 +925,11 @@ export function CalendarView({
   const rangeLabel = selectedDate
     ? view === "week"
       ? `${format(days[0]!, "yyyy年M月d日", { locale: ja })}〜${format(days[6]!, "M月d日", { locale: ja })}`
-      : format(selectedDate, "yyyy年M月d日(E)", { locale: ja })
+      : format(
+          selectedDate,
+          view === "month" ? "yyyy年M月" : "yyyy年M月d日(E)",
+          { locale: ja },
+        )
     : "";
   // 判定のためだけに全日ぶんのレイアウト計算を実行して捨てないよう、
   // 重なり判定だけの軽量版を使う(P6-3)
@@ -912,7 +992,7 @@ export function CalendarView({
               aria-label="表示切替"
               className="border-line flex overflow-hidden rounded-lg border"
             >
-              {(["day", "week"] as const).map((mode) => (
+              {(["day", "week", "month"] as const).map((mode) => (
                 <button
                   key={mode}
                   type="button"
@@ -923,7 +1003,11 @@ export function CalendarView({
                     view === mode ? "bg-brand text-brand-ink" : "hover:bg-ink/5"
                   }`}
                 >
-                  {mode === "day" ? M.viewDay : M.viewWeek}
+                  {mode === "day"
+                    ? M.viewDay
+                    : mode === "week"
+                      ? M.viewWeek
+                      : M.viewMonth}
                 </button>
               ))}
             </div>
@@ -937,15 +1021,18 @@ export function CalendarView({
                 {syncing ? M.syncing : M.refresh}
               </button>
             ) : null}
-            <button
-              type="button"
-              aria-label={M.contextOpen}
-              title={M.contextOpen}
-              onClick={() => setContextOpen(true)}
-              className="border-line text-ink-muted hover:bg-ink/5 rounded-control inline-flex min-h-11 min-w-11 items-center justify-center border lg:hidden"
-            >
-              <PanelRight aria-hidden="true" className="h-5 w-5" />
-            </button>
+            {view !== "month" ? (
+              <button
+                type="button"
+                aria-label={M.contextOpen}
+                title={M.contextOpen}
+                onClick={() => setContextOpen(true)}
+                disabled={viewPending}
+                className="border-line text-ink-muted hover:bg-ink/5 rounded-control inline-flex min-h-11 min-w-11 items-center justify-center border lg:hidden"
+              >
+                <PanelRight aria-hidden="true" className="h-5 w-5" />
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={handleOpenCreateEvent}
@@ -1001,109 +1088,129 @@ export function CalendarView({
           />
         ) : null}
 
-        <div
-          ref={scrollRef}
-          data-testid="calendar-grid"
-          aria-busy={viewPending}
-          // 反映待ちの間は古いデータが残るため、誤タップでタイマーが動かないよう操作を止める(P12-1)
-          className={`border-line bg-surface relative min-h-64 flex-1 overflow-auto rounded-lg border transition-opacity duration-150 ${
-            viewPending ? "pointer-events-none opacity-60" : ""
-          }`}
-        >
-          {view === "week" && selectedDate ? (
-            <div className="bg-surface sticky top-0 z-20 grid min-w-[52rem] grid-cols-[2.5rem_repeat(7,minmax(0,1fr))] gap-px border-b pr-1 xl:min-w-0">
-              <div className="bg-surface sticky left-0" aria-hidden="true" />
-              {days.map((day) => {
-                const isSelected = isSameDay(day, selectedDate);
-                const isToday = Boolean(now && isSameDay(day, now));
-                return (
-                  <button
-                    key={toDateParam(day)}
-                    type="button"
-                    data-week-day-header
-                    aria-pressed={isSelected}
-                    aria-current={isToday ? "date" : undefined}
-                    aria-label={format(day, "M月d日(E)", { locale: ja })}
-                    onClick={() =>
-                      startViewUpdate(() =>
-                        router.push(buildCalendarPath("week", day, today)),
-                      )
-                    }
-                    disabled={viewPending}
-                    className={`flex min-h-11 w-full flex-col items-center justify-center rounded-md border py-1 text-xs transition-colors disabled:opacity-50 ${
-                      isSelected
-                        ? "border-brand bg-brand text-brand-ink font-semibold"
-                        : isToday
-                          ? "border-brand/50 font-semibold"
-                          : "text-ink-muted hover:bg-ink/5 border-transparent"
-                    }`}
-                  >
-                    <span>{format(day, "E", { locale: ja })}</span>
-                    <span className="font-mono tabular-nums">
-                      {format(day, "d")}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          ) : null}
-          {rangeIsEmpty ? (
-            <div
-              className={`pointer-events-none sticky left-12 z-10 flex h-0 w-fit flex-col gap-1 ${
-                view === "week" ? "top-14" : "top-3"
-              }`}
-            >
-              <p className="text-ink-muted text-sm">{M.empty}</p>
-              <p className="text-ink-muted text-sm">{M.emptyAddHint}</p>
-            </div>
-          ) : null}
+        {view === "month" ? (
+          selectedDate ? (
+            <CalendarMonth
+              selected={selectedDate}
+              today={today}
+              plans={events}
+              actuals={timeEntries}
+              failed={monthFailed}
+              onRetry={() => startViewUpdate(() => router.refresh())}
+              onSelect={(day) =>
+                startViewUpdate(() =>
+                  router.push(buildCalendarPath("day", day, today)),
+                )
+              }
+            />
+          ) : null
+        ) : (
           <div
-            className={`grid ${
-              view === "week"
-                ? "grid-cols-[2.5rem_repeat(7,minmax(0,1fr))]"
-                : "grid-cols-[2.5rem_minmax(0,1fr)]"
-            } ${view === "week" ? "min-w-[52rem] xl:min-w-0" : ""}`}
-            style={{ height: `${24 * HOUR_PX}px` }}
+            ref={scrollRef}
+            data-testid="calendar-grid"
+            aria-busy={viewPending}
+            // 反映待ちの間は古いデータが残るため、誤タップでタイマーが動かないよう操作を止める(P12-1)
+            className={`border-line bg-surface relative min-h-64 flex-1 overflow-auto rounded-lg border transition-opacity duration-150 ${
+              viewPending ? "pointer-events-none opacity-60" : ""
+            }`}
           >
-            {/* 時間軸 */}
-            <div
-              className="bg-surface relative sticky left-0 z-10"
-              aria-hidden="true"
-            >
-              {HOURS.map((hour) => (
-                <span
-                  key={hour}
-                  className="text-ink-muted absolute right-1 -translate-y-1/2 font-mono text-[10px] tabular-nums"
-                  style={{ top: `${hour * HOUR_PX}px` }}
-                >
-                  {hour === 0 ? "" : `${hour}:00`}
-                </span>
-              ))}
-            </div>
-            {/* 日列 */}
-            {days.length > 0 ? (
-              days.map((day) => (
-                <DayColumn
-                  key={toDateParam(day)}
-                  day={day}
-                  events={events}
-                  actualInputs={actualInputs}
-                  runningEventId={running?.googleEventId ?? null}
-                  timerPending={timerPending}
-                  onBlockTap={handleBlockTap}
-                  onEditActual={handleEditActual}
-                  onRestartActual={handleRestartEntry}
-                  now={now}
-                  showTime={view === "day"}
-                />
-              ))
-            ) : (
-              <div className="border-line/60 relative border-l">
-                <HourLines />
+            {view === "week" && selectedDate ? (
+              <div className="bg-surface sticky top-0 z-20 grid min-w-[52rem] grid-cols-[2.5rem_repeat(7,minmax(0,1fr))] gap-px border-b pr-1 xl:min-w-0">
+                <div className="bg-surface sticky left-0" aria-hidden="true" />
+                {days.map((day) => {
+                  const isSelected = isSameDay(day, selectedDate);
+                  const isToday = Boolean(now && isSameDay(day, now));
+                  return (
+                    <button
+                      key={toDateParam(day)}
+                      type="button"
+                      data-week-day-header
+                      aria-pressed={isSelected}
+                      aria-current={isToday ? "date" : undefined}
+                      aria-label={format(day, "M月d日(E)", { locale: ja })}
+                      onClick={() =>
+                        startViewUpdate(() =>
+                          router.push(buildCalendarPath("week", day, today)),
+                        )
+                      }
+                      disabled={viewPending}
+                      className={`flex min-h-11 w-full flex-col items-center justify-center rounded-md border py-1 text-xs transition-colors disabled:opacity-50 ${
+                        isSelected
+                          ? "border-brand bg-brand text-brand-ink font-semibold"
+                          : isToday
+                            ? "border-brand/50 font-semibold"
+                            : "text-ink-muted hover:bg-ink/5 border-transparent"
+                      }`}
+                    >
+                      <span>{format(day, "E", { locale: ja })}</span>
+                      <span className="font-mono tabular-nums">
+                        {format(day, "d")}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
-            )}
+            ) : null}
+            {rangeIsEmpty ? (
+              <div
+                className={`pointer-events-none sticky left-12 z-10 flex h-0 w-fit flex-col gap-1 ${
+                  view === "week" ? "top-14" : "top-3"
+                }`}
+              >
+                <p className="text-ink-muted text-sm">{M.empty}</p>
+                <p className="text-ink-muted text-sm">{M.emptyAddHint}</p>
+              </div>
+            ) : null}
+            <div
+              className={`grid ${
+                view === "week"
+                  ? "grid-cols-[2.5rem_repeat(7,minmax(0,1fr))]"
+                  : "grid-cols-[2.5rem_minmax(0,1fr)]"
+              } ${view === "week" ? "min-w-[52rem] xl:min-w-0" : ""}`}
+              style={{ height: `${24 * HOUR_PX}px` }}
+            >
+              {/* 時間軸 */}
+              <div
+                className="bg-surface relative sticky left-0 z-10"
+                aria-hidden="true"
+              >
+                {HOURS.map((hour) => (
+                  <span
+                    key={hour}
+                    className="text-ink-muted absolute right-1 -translate-y-1/2 font-mono text-[10px] tabular-nums"
+                    style={{ top: `${hour * HOUR_PX}px` }}
+                  >
+                    {hour === 0 ? "" : `${hour}:00`}
+                  </span>
+                ))}
+              </div>
+              {/* 日列 */}
+              {days.length > 0 ? (
+                days.map((day) => (
+                  <DayColumn
+                    key={toDateParam(day)}
+                    day={day}
+                    events={events}
+                    actualInputs={actualInputs}
+                    runningEventId={running?.googleEventId ?? null}
+                    timerPending={timerPending}
+                    onBlockTap={handleBlockTap}
+                    onEditPlan={handleOpenEditEvent}
+                    onMovePlan={handlePlanDrop}
+                    onEditActual={handleEditActual}
+                    onRestartActual={handleRestartEntry}
+                    now={now}
+                    showTime={view === "day"}
+                  />
+                ))
+              ) : (
+                <div className="border-line/60 relative border-l">
+                  <HourLines />
+                </div>
+              )}
+            </div>
           </div>
-        </div>
+        )}
 
         {running ? (
           <RunningTimerBar
@@ -1120,7 +1227,7 @@ export function CalendarView({
         )}
       </section>
 
-      {selectedDate ? (
+      {selectedDate && view !== "month" ? (
         <CalendarContextPanel
           open={contextOpen}
           tab={contextTab}
@@ -1145,6 +1252,29 @@ export function CalendarView({
           onClose={handleCloseEditStart}
           pending={startPending}
           error={startError}
+        />
+      ) : null}
+
+      {draggedPlan ? (
+        <PlanDragPanel
+          title={draggedPlan.event.title || M.untitled}
+          times={draggedPlan.times}
+          overlaps={findOverlappingEvents(
+            events,
+            draggedPlan.times,
+            draggedPlan.event.id,
+          )}
+          recurring={draggedRecurring !== null}
+          canSplit={Boolean(
+            draggedRule &&
+            followingRuleTimes(draggedPlan.times, draggedRule.timezone),
+          )}
+          pending={dragPending}
+          error={dragError}
+          onSave={handleSaveDrag}
+          onClose={() => {
+            if (!dragPending) setDraggedPlan(null);
+          }}
         />
       ) : null}
 
@@ -1310,6 +1440,8 @@ function DayColumn({
   runningEventId,
   timerPending,
   onBlockTap,
+  onEditPlan,
+  onMovePlan,
   onEditActual,
   onRestartActual,
   now,
@@ -1321,6 +1453,8 @@ function DayColumn({
   runningEventId: string | null;
   timerPending: boolean;
   onBlockTap: (event: CalendarViewEvent) => void;
+  onEditPlan: (event: CalendarViewEvent) => void;
+  onMovePlan: (event: CalendarViewEvent, times: PlanTimes) => void;
   onEditActual: (block: ActualBlockInput) => void;
   onRestartActual: (block: ActualBlockInput) => void;
   now: Date | null;
@@ -1368,6 +1502,7 @@ function DayColumn({
 
   return (
     <div
+      data-plan-grid-day={toDateParam(day)}
       className="border-line/60 relative border-l"
       style={GRID_BACKGROUND_STYLE}
     >
@@ -1385,6 +1520,8 @@ function DayColumn({
             isRunning={runningEventId === block.googleEventId}
             disabled={timerPending}
             onTap={onBlockTap}
+            onEdit={onEditPlan}
+            onDrop={onMovePlan}
           />
         ))}
       </ul>
@@ -1462,12 +1599,16 @@ function PlanBlock({
   isRunning,
   disabled,
   onTap,
+  onEdit,
+  onDrop,
 }: {
   block: CalendarBlock<CalendarViewEvent>;
   showTime: boolean;
   isRunning: boolean;
   disabled: boolean;
   onTap: (event: CalendarViewEvent) => void;
+  onEdit: (event: CalendarViewEvent) => void;
+  onDrop: (event: CalendarViewEvent, times: PlanTimes) => void;
 }) {
   const widthPercent = 100 / block.columnCount;
   const timeLabel = `${format(parseISO(block.startAt), "HH:mm")}〜${format(parseISO(block.endAt), "HH:mm")}`;
@@ -1481,10 +1622,30 @@ function PlanBlock({
     startAt: block.startAt,
     endAt: block.endAt,
     source: block.source,
+    memo: block.memo,
   };
+  const editable = block.source === "app";
+  const drag = usePlanDrag(viewEvent, HOUR_PX, (times) =>
+    onDrop(viewEvent, times),
+  );
+  const canResize = (block.heightPercent * 24 * HOUR_PX) / 100 >= 36;
+  const displayTitle = block.title || M.untitled;
+  const handleClass =
+    "border-plan-border bg-surface text-plan-text absolute right-0 z-[2] flex w-5 touch-none items-center justify-center border leading-none hover:bg-brand/15";
   return (
     <li
       className="absolute"
+      onPointerMove={editable ? drag.move : undefined}
+      onPointerUp={editable ? drag.end : undefined}
+      onPointerCancel={editable ? drag.cancel : undefined}
+      onLostPointerCapture={editable ? drag.cancel : undefined}
+      onKeyDown={
+        editable
+          ? (event) => {
+              if (event.key === "Escape") drag.cancel();
+            }
+          : undefined
+      }
       style={{
         top: `${block.topPercent}%`,
         height: `${block.heightPercent}%`,
@@ -1507,12 +1668,21 @@ function PlanBlock({
               )
         }
         disabled={disabled}
-        onClick={() => onTap(viewEvent)}
+        onPointerDown={
+          editable
+            ? (event) => {
+                if (event.pointerType === "mouse") drag.begin(event, "move");
+              }
+            : undefined
+        }
+        onClick={() => {
+          if (!drag.consumeClick()) onTap(viewEvent);
+        }}
         className={`block h-full w-full overflow-hidden border px-1 py-0.5 text-left disabled:opacity-60 ${
           isRunning
             ? "border-brand bg-plan-fill border-2"
             : "border-plan-border bg-plan-fill hover:bg-brand/15"
-        } ${block.clippedStart ? "" : "rounded-t-md"} ${
+        } ${editable ? "pr-5 select-none" : ""} ${block.clippedStart ? "" : "rounded-t-md"} ${
           block.clippedEnd ? "" : "rounded-b-md"
         }`}
       >
@@ -1540,6 +1710,75 @@ function PlanBlock({
           </p>
         ) : null}
       </button>
+      {editable ? (
+        <>
+          {canResize && !block.clippedStart ? (
+            <button
+              type="button"
+              disabled={disabled}
+              aria-label={M.planDragStart(displayTitle)}
+              title={M.planDragStart(displayTitle)}
+              className={`${handleClass} top-0 h-3 cursor-ns-resize rounded-t-sm`}
+              onPointerDown={(event) => drag.begin(event, "start")}
+              onClick={() => {
+                if (!drag.consumeClick()) onEdit(viewEvent);
+              }}
+            >
+              <span aria-hidden>↕</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label={
+              canResize
+                ? M.planDragMove(displayTitle)
+                : M.planDragAdjust(displayTitle)
+            }
+            title={M.planDragMove(displayTitle)}
+            className={`${handleClass} cursor-move rounded-sm ${canResize ? "top-1/2 h-3.5 -translate-y-1/2" : "inset-y-0 overflow-hidden"}`}
+            onPointerDown={(event) => {
+              const box = event.currentTarget.getBoundingClientRect();
+              const position = (event.clientY - box.top) / box.height;
+              const mode =
+                !canResize && position < 0.33 && !block.clippedStart
+                  ? "start"
+                  : !canResize && position > 0.67 && !block.clippedEnd
+                    ? "end"
+                    : "move";
+              drag.begin(event, mode);
+            }}
+            onClick={() => {
+              if (!drag.consumeClick()) onEdit(viewEvent);
+            }}
+          >
+            <span aria-hidden>⠿</span>
+          </button>
+          {canResize && !block.clippedEnd ? (
+            <button
+              type="button"
+              disabled={disabled}
+              aria-label={M.planDragEnd(displayTitle)}
+              title={M.planDragEnd(displayTitle)}
+              className={`${handleClass} bottom-0 h-3 cursor-ns-resize rounded-b-sm`}
+              onPointerDown={(event) => drag.begin(event, "end")}
+              onClick={() => {
+                if (!drag.consumeClick()) onEdit(viewEvent);
+              }}
+            >
+              <span aria-hidden>↕</span>
+            </button>
+          ) : null}
+          {drag.preview ? (
+            <span
+              aria-hidden
+              className="border-line bg-surface pointer-events-none fixed bottom-16 left-3 z-30 rounded-md border px-2 py-1 font-mono text-xs shadow"
+            >
+              {planDragLabel(drag.preview)}
+            </span>
+          ) : null}
+        </>
+      ) : null}
     </li>
   );
 }

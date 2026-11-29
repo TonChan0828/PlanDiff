@@ -1,5 +1,10 @@
 import "server-only";
-import { isRecord, isIdentifier, isTimestamp } from "@/lib/security/input";
+import {
+  isRecord,
+  isIdentifier,
+  isTimestamp,
+  isUuid,
+} from "@/lib/security/input";
 
 import { nullableRpcArg, type AppSupabaseClient } from "@/lib/supabase/types";
 import { getSessionUser } from "@/lib/supabase/session-user";
@@ -110,11 +115,21 @@ export async function startTimer(
 /** 実行中エントリを停止して実績として確定する。実行中がなければ何もせず成功(冪等) */
 export async function stopTimer(
   client: AppSupabaseClient,
+  expectedEntryId?: string,
 ): Promise<TimerResult> {
   if (!(await getSessionUser(client))) {
     return { ok: false };
   }
-  return callTimerRpc(client, "stop_timer");
+  if (expectedEntryId === undefined) return callTimerRpc(client, "stop_timer");
+  if (!isUuid(expectedEntryId)) return { ok: false };
+  try {
+    const { data, error } = await client.rpc("stop_timer_if_current", {
+      p_entry_id: expectedEntryId,
+    });
+    return { ok: !error && data === true };
+  } catch {
+    return { ok: false };
+  }
 }
 
 export interface UpdateTimeEntryInput {

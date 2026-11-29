@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { differenceInMinutes, format, parseISO } from "date-fns";
@@ -35,6 +35,9 @@ import {
   selectQuickStartEvents,
   type QuickStartEvent,
 } from "@/lib/track/quick-start";
+import { TrackHistoryFilters } from "@/components/track-history-filters";
+import { searchHistory } from "@/lib/track/history-action";
+import { filterHistory, historyRange } from "@/lib/track/history";
 import { groupEntriesByDay } from "@/lib/track/entry-groups";
 
 // 計測画面本体(P2-6)。カレンダーを経由しない計測の実施と当日実績の確認に絞る。
@@ -48,12 +51,16 @@ interface TrackViewProps {
   timeEntries: TimeEntryItem[];
   /** 実行中タイマー(サーバーで取得した初期状態) */
   runningEntry: RunningEntry | null;
+  globalTimer?: boolean;
+  history?: { from: string; to: string; entries: TimeEntryItem[] | null };
 }
 
 export function TrackView({
   events,
   timeEntries,
   runningEntry,
+  history,
+  globalTimer = false,
 }: TrackViewProps) {
   const router = useRouter();
 
@@ -218,7 +225,93 @@ export function TrackView({
   };
 
   const quickStartEvents = now ? selectQuickStartEvents(events, now) : [];
-  const entryGroups = now ? groupEntriesByDay(timeEntries, now) : [];
+  const [historyDates, setHistoryDates] = useState<{
+    from: string;
+    to: string;
+  } | null>(null);
+  const [search, setSearch] = useState<{
+    from: string;
+    to: string;
+    entries: TimeEntryItem[] | null;
+  } | null>(null);
+  const [keyword, setKeyword] = useState("");
+  const [task, setTask] = useState<string | null>(null);
+  const [historyPending, setHistoryPending] = useState(false);
+  const [searchError, setSearchError] = useState<"range" | "fetch" | null>(
+    null,
+  );
+  const dates = historyDates ?? history;
+  const historyEntries = search
+    ? search.entries
+    : history
+      ? history.entries
+      : timeEntries;
+  const historyError =
+    searchError ??
+    (historyEntries === null && !historyPending ? "fetch" : null);
+  const tasks = useMemo(
+    () =>
+      [...new Set((historyEntries ?? []).map((entry) => entry.title))].sort(
+        (a, b) => a.localeCompare(b, "ja"),
+      ),
+    [historyEntries],
+  );
+  const selectedTask = task !== null && tasks.includes(task) ? task : null;
+  const filtered = useMemo(
+    () => filterHistory(historyEntries ?? [], keyword, selectedTask),
+    [historyEntries, keyword, selectedTask],
+  );
+  const entryGroups = now
+    ? groupEntriesByDay(filtered.entries, now, !history)
+    : [];
+
+  const refreshAppliedSearch = useEffectEvent(async () => {
+    if (!search?.entries || historyPending) return;
+    const { from, to } = search;
+    try {
+      const result = await searchHistory(from, to);
+      setSearch((current) =>
+        current === search
+          ? { from, to, entries: result.ok ? result.entries : null }
+          : current,
+      );
+    } catch {
+      setSearch((current) =>
+        current === search ? { from, to, entries: null } : current,
+      );
+    }
+  });
+  const initialEntries = history?.entries;
+  const previousInitialEntries = useRef(initialEntries);
+  useEffect(() => {
+    if (previousInitialEntries.current === initialEntries) return;
+    previousInitialEntries.current = initialEntries;
+    void refreshAppliedSearch();
+  }, [initialEntries]);
+
+  async function handleHistorySearch() {
+    if (!dates || historyPending) return;
+    if (!historyRange(dates.from, dates.to, new Date())) {
+      setSearchError("range");
+      return;
+    }
+    setHistoryPending(true);
+    setSearchError(null);
+    try {
+      const result = await searchHistory(dates.from, dates.to);
+      setSearch({
+        from: dates.from,
+        to: dates.to,
+        entries: result.ok ? result.entries : null,
+      });
+      if (!result.ok) setSearchError("fetch");
+    } catch {
+      setSearch({ from: dates.from, to: dates.to, entries: null });
+      setSearchError("fetch");
+    } finally {
+      setHistoryPending(false);
+    }
+  }
 
   return (
     <section className="grid gap-6 lg:grid-cols-[minmax(0,1.05fr)_minmax(20rem,0.95fr)] lg:items-start">
@@ -238,7 +331,7 @@ export function TrackView({
             plan={events.find(
               (event) => event.googleEventId === running.googleEventId,
             )}
-            onStop={handleStopTimer}
+            onStop={globalTimer ? undefined : handleStopTimer}
             stopping={timerPending}
             onEditStart={handleOpenEditStart}
           />
@@ -319,7 +412,35 @@ export function TrackView({
             {TR.editHint}
           </Link>
         </div>
-        {now !== null && entryGroups.length === 0 ? (
+        {history && dates ? (
+          <TrackHistoryFilters
+            from={dates.from}
+            to={dates.to}
+            keyword={keyword}
+            task={selectedTask}
+            tasks={tasks}
+            error={historyError}
+            pending={historyPending}
+            onFrom={(from) => setHistoryDates({ from, to: dates.to })}
+            onTo={(to) => setHistoryDates({ from: dates.from, to })}
+            onKeyword={setKeyword}
+            onTask={setTask}
+            onSearch={handleHistorySearch}
+          />
+        ) : null}
+        {history &&
+        historyEntries !== null &&
+        !historyPending &&
+        !historyError ? (
+          <p
+            role="status"
+            className="text-ink text-sm font-semibold tabular-nums"
+          >
+            {TR.historyTotal(formatDurationMinutes(filtered.minutes))}
+          </p>
+        ) : null}
+        {historyError || historyPending ? null : now !== null &&
+          entryGroups.length === 0 ? (
           <p className="border-line text-ink-muted rounded-lg border border-dashed px-4 py-6 text-center text-sm">
             {TR.emptyEntries}
           </p>

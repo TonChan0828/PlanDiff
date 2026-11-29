@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 
 import type { AppSupabaseClient } from "@/lib/supabase/types";
 import { addDays, startOfWeek, subDays } from "date-fns";
@@ -26,24 +27,40 @@ export async function fetchTimeEntriesInRange(
   client: AppSupabaseClient,
   range: SyncRange,
 ): Promise<TimeEntryItem[]> {
+  return fetchCompletedEntries(client, range, false);
+}
+
+/** 履歴は期間と重なる実績ではなく、期間内に開始した実績だけを対象にする。 */
+export async function fetchHistoryEntries(
+  client: AppSupabaseClient,
+  range: SyncRange,
+): Promise<TimeEntryItem[]> {
+  return fetchCompletedEntries(client, range, true);
+}
+
+async function fetchCompletedEntries(
+  client: AppSupabaseClient,
+  range: SyncRange,
+  startWithinRange: boolean,
+): Promise<TimeEntryItem[]> {
   // PostgRESTのmax_rowsによる無言の切り捨てを避けるためページングで全件取得する(P6-0)。
   // 詳細(接続情報等)はユーザー向けに漏らさない
-  const data = await fetchAllPages<Record<string, unknown>>(
-    (from, to) =>
-      client
-        .from("time_entries")
-        .select("id, title, google_event_id, start_at, end_at")
-        .not("end_at", "is", null)
-        // 期間との重なりは範囲型の生成列で判定する。GiSTインデックスが効き、
-        // 履歴全体をスキャンしなくなる(P6-2)
-        .overlaps("span", toRangeLiteral(range))
-        .order("start_at", { ascending: true })
-        // start_at が同値の行があるとページ間で重複・欠落が起きるため、
-        // 一意な id を第2ソートキーにして順序を確定させる(P6-0)
-        .order("id", { ascending: true })
-        .range(from, to),
-    "実績の読み込みに失敗しました",
-  );
+  const data = await fetchAllPages<Record<string, unknown>>((from, to) => {
+    const query = client
+      .from("time_entries")
+      .select("id, title, google_event_id, start_at, end_at")
+      .not("end_at", "is", null);
+    if (startWithinRange) {
+      query.gte("start_at", range.timeMin).lt("start_at", range.timeMax);
+    } else {
+      query.overlaps("span", toRangeLiteral(range));
+    }
+    // 開始時刻が同じ行のページ間での順序を固定する。
+    return query
+      .order("start_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, to);
+  }, "実績の読み込みに失敗しました");
   // Postgresの「+00:00」表記を「Z」のUTC ISOへ正規化して返す
   return data.map((row) => ({
     id: row.id as string,
@@ -121,7 +138,7 @@ export async function fetchRuleLearningEntries(
 }
 
 /** 実行中タイマー(end_at IS NULL)。期間に関係なく最大1件(partial unique indexで保証) */
-export async function fetchRunningEntry(
+export const fetchRunningEntry = cache(async function fetchRunningEntry(
   client: AppSupabaseClient,
 ): Promise<RunningEntry | null> {
   const { data, error } = await client
@@ -141,4 +158,4 @@ export async function fetchRunningEntry(
     googleEventId: (data.google_event_id as string | null) ?? null,
     startAt: new Date(data.start_at as string).toISOString(),
   };
-}
+});

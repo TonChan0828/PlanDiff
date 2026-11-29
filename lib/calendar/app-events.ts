@@ -1,4 +1,5 @@
 import "server-only";
+import { normalizePlanMemo } from "@/lib/calendar/memo";
 import { isRecord, isTimestamp, isIdentifier } from "@/lib/security/input";
 
 import type { AppSupabaseClient } from "@/lib/supabase/types";
@@ -14,6 +15,7 @@ const MAX_TITLE_LENGTH = 200;
 
 export interface AppEventInput {
   title: string;
+  memo?: string | null;
   /** UTCのISO文字列 */
   startAt: string;
   /** UTCのISO文字列 */
@@ -24,6 +26,7 @@ export type AppEventResult = { ok: true } | { ok: false };
 
 interface ValidatedAppEvent {
   title: string;
+  memo?: string | null;
   startAtIso: string;
   endAtIso: string;
 }
@@ -47,6 +50,8 @@ function validate(
   ) {
     return null;
   }
+  const memo = normalizePlanMemo(input.memo);
+  if (input.memo !== undefined && memo === undefined) return null;
   const start = new Date(input.startAt);
   const end = new Date(input.endAt);
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
@@ -58,6 +63,7 @@ function validate(
   }
   return {
     title,
+    memo,
     startAtIso: start.toISOString(),
     endAtIso: end.toISOString(),
   };
@@ -80,6 +86,7 @@ export async function createAppEvent(
     source: "app",
     google_event_id: `${APP_EVENT_ID_PREFIX}${crypto.randomUUID()}`,
     title: validated.title,
+    ...(validated.memo === undefined ? {} : { memo: validated.memo }),
     start_at: validated.startAtIso,
     end_at: validated.endAtIso,
   });
@@ -117,6 +124,8 @@ export async function updateAppEvent(
     .from("synced_events")
     .update({
       title: validated.title,
+      ...(validated.memo === undefined ? {} : { memo: validated.memo }),
+      occurrence_edited: true,
       start_at: validated.startAtIso,
       end_at: validated.endAtIso,
       synced_at: new Date().toISOString(),

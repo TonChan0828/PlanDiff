@@ -34,13 +34,18 @@ export async function startTimerAction(
   return result;
 }
 
-export async function stopTimerAction(): Promise<TimerResult> {
+export async function stopTimerAction(
+  expectedEntryId?: string,
+): Promise<TimerResult> {
   const supabase = await createClient();
   const sessionUser = await getSessionUser(supabase);
   if (!sessionUser) {
     redirect("/login");
   }
-  const result = await stopTimer(supabase);
+  const result =
+    expectedEntryId === undefined
+      ? await stopTimer(supabase)
+      : await stopTimer(supabase, expectedEntryId);
   if (result.ok) {
     revalidatePath("/calendar");
     revalidatePath("/track");

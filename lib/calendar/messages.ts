@@ -19,6 +19,43 @@ export const CALENDAR_MESSAGES = {
   navToday: "今日",
   viewDay: "日",
   viewWeek: "週",
+  viewMonth: "月",
+  planDragHeading: "変更後の日時を確認",
+  planDragAdjust: (title: string) => `${title}の時刻を調整`,
+  planDragMove: (title: string) => `${title}を移動`,
+  planDragStart: (title: string) => `${title}の開始を調整`,
+  planDragEnd: (title: string) => `${title}の終了を調整`,
+  planDragSave: "変更を保存",
+  planDragOne: "この回だけ",
+  planDragFollowing: "この回と以降",
+  planDragCancel: "キャンセル",
+  planDragPaused: "以降の回に休止の設定があるため、まとめて変更できません。",
+  planDragException: "以降の回に削除した回があるため、まとめて変更できません。",
+  planDragLinked: "以降の回に紐づく実績があるため、まとめて変更できません。",
+  planDragEdited: "以降の回に個別編集があるため、まとめて変更できません。",
+  planDragInvalidSeries: "日をまたぐ変更はこの回だけに適用できます。",
+  planDragStale:
+    "この予定はすでに変更されています。画面を更新してからやり直してください。",
+  planDragFailed: "予定を更新できませんでした。もう一度お試しください。",
+  monthHeading: "月の予定と実績",
+  monthError: "月の予定と実績を読み込めませんでした。",
+  monthRetry: "再試行",
+  monthPlanMark: "予",
+  monthActualMark: "実",
+  monthDayLabel: (
+    date: string,
+    plan: boolean,
+    actual: boolean,
+    diff: string | null,
+  ) =>
+    [
+      date,
+      plan ? "予定あり" : "予定なし",
+      actual ? "実績あり" : "実績なし",
+      diff === null ? "" : `時間差 ${diff}`,
+    ]
+      .filter(Boolean)
+      .join("、"),
   settingsLink: "設定",
   googleNotConnectedBanner:
     "Googleカレンダーが未接続です。接続すると予定と実績のギャップが見えるようになります。",
@@ -29,6 +66,8 @@ export const CALENDAR_MESSAGES = {
   eventAdd: "予定を追加",
   eventCreateTitle: "予定を追加",
   eventEditTitle: "予定を編集",
+  eventMemoField: "メモ（任意）",
+  eventMemoTooLong: "メモは1,000文字以内で入力してください。",
   eventTitleField: "タイトル",
   // G-94: 予定の重なりの警告
   overlapHeading: "ほかの予定と時間が重なっています(保存はできます)",

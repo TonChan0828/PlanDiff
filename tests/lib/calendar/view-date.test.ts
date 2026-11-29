@@ -103,8 +103,12 @@ describe("parseViewState(S6)", () => {
     expect(toDateParam(state.date)).toBe("2026-07-01");
   });
 
+  it("G-96: 月表示をURLから復元する", () => {
+    expect(parseViewState("month", "2026-07-01", TODAY).view).toBe("month");
+  });
+
   it("S6: 不正な view は日ビューへフォールバックする", () => {
-    expect(parseViewState("month", "2026-07-01", TODAY).view).toBe("day");
+    expect(parseViewState("year", "2026-07-01", TODAY).view).toBe("day");
   });
 
   it("S6: 不正な date は今日へフォールバックする", () => {

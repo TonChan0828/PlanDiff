@@ -1,5 +1,6 @@
 import {
   addDays,
+  addMonths,
   format,
   isSameDay,
   isValid,
@@ -12,7 +13,7 @@ import {
 // 週境界はユーザーのタイムゾーンに依存するためクライアント/サーバー共用にする
 // (sync-range.ts と同じ方針で "server-only" を付けない)。
 
-export type CalendarViewMode = "day" | "week";
+export type CalendarViewMode = "day" | "week" | "month";
 
 export interface CalendarViewState {
   view: CalendarViewMode;
@@ -53,7 +54,7 @@ export function parseViewState(
   today: Date,
 ): CalendarViewState {
   return {
-    view: viewParam === "week" ? "week" : "day",
+    view: viewParam === "week" || viewParam === "month" ? viewParam : "day",
     date: parseDateParam(dateParam) ?? startOfDay(today),
   };
 }
@@ -70,6 +71,7 @@ export function shiftDate(
   date: Date,
   direction: "prev" | "next",
 ): Date {
+  if (view === "month") return addMonths(date, direction === "next" ? 1 : -1);
   const step = view === "week" ? 7 : 1;
   return addDays(date, direction === "next" ? step : -step);
 }

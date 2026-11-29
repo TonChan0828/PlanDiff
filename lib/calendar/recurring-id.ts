@@ -52,6 +52,7 @@ export interface RulePauseSuggestion {
 export interface RecurringRuleSummary {
   id: string;
   title: string;
+  memo?: string;
   pattern: RecurringPattern;
   weekdays: number[] | null;
   /** "HH:mm" 形式。ルールのtimezoneにおけるローカル時刻 */
