@@ -1,5 +1,7 @@
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
+import { GlobalTimer } from "@/components/global-timer";
+import { fetchRunningEntry } from "@/lib/timer/entries";
 import { AppBar } from "@/components/app-bar";
 import { BottomTabBar } from "@/components/bottom-tab-bar";
 import { DesktopNav } from "@/components/desktop-nav";
@@ -25,12 +27,15 @@ export default async function AppLayout({
     redirect("/login");
   }
 
+  const runningEntry = await fetchRunningEntry(supabase).catch(() => null);
+
   return (
     <div className="flex h-dvh">
       <TimezoneSync />
       <DesktopNav />
       <div className="flex min-w-0 flex-1 flex-col">
         <AppBar />
+        <GlobalTimer entry={runningEntry} />
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           {children}
         </div>

@@ -5,6 +5,10 @@ import { materializeRecurringInstances } from "@/lib/calendar/recurring";
 import { createClient } from "@/lib/supabase/server";
 import { getSessionUser } from "@/lib/supabase/session-user";
 import { fetchRunningEntry, fetchTimeEntries } from "@/lib/timer/entries";
+import { readTimezoneCookie } from "@/lib/time/timezone-cookie.server";
+import { resolveNowInTimezone } from "@/lib/time/now-in-timezone";
+import { defaultHistoryDates, historyRange } from "@/lib/track/history";
+import { fetchHistoryEntries } from "@/lib/timer/entries";
 import { TRACK_MESSAGES as TR } from "@/lib/track/messages";
 
 export const metadata: Metadata = {
@@ -23,6 +27,12 @@ export default async function TrackPage() {
   }
 
   const baseDate = new Date();
+  const historyNow = resolveNowInTimezone(await readTimezoneCookie(), baseDate);
+  const { from, to } = defaultHistoryDates(historyNow);
+  const range = historyRange(from, to, historyNow);
+  const historyEntries = range
+    ? fetchHistoryEntries(supabase, range).catch(() => null)
+    : Promise.resolve(null);
   // 繰り返し予定の実体化はfetchSyncedEventsの直前に完了させる必要があるため直列で実行する(P5-1)
   await materializeRecurringInstances(supabase, baseDate);
   const [events, timeEntries, runningEntry] = await Promise.all([
@@ -38,6 +48,8 @@ export default async function TrackPage() {
         events={events}
         timeEntries={timeEntries}
         runningEntry={runningEntry}
+        globalTimer
+        history={{ from, to, entries: await historyEntries }}
       />
     </main>
   );

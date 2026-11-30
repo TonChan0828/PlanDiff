@@ -1,4 +1,5 @@
 import "server-only";
+import { normalizePlanMemo } from "@/lib/calendar/memo";
 import {
   isRecord,
   isDateOnly,
@@ -192,6 +193,7 @@ const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export interface RecurringRuleFormInput {
   title: string;
+  memo?: string | null;
   pattern: RecurringPattern;
   weekdays: number[] | null;
   /** "HH:mm" 形式 */
@@ -214,6 +216,7 @@ export type RecurringRuleResult = { ok: true } | { ok: false };
 
 interface ValidatedRecurringRule {
   title: string;
+  memo?: string | null;
   pattern: RecurringPattern;
   weekdays: number[] | null;
   startTime: string;
@@ -305,8 +308,11 @@ export function validateRecurringRuleInput(
     }
     weekdays = [...raw].sort((a, b) => a - b);
   }
+  const memo = normalizePlanMemo(input.memo);
+  if (input.memo !== undefined && memo === undefined) return null;
   return {
     title,
+    ...(memo === undefined ? {} : { memo }),
     pattern: input.pattern,
     weekdays,
     startTime: input.startTime,
@@ -320,6 +326,7 @@ export function validateRecurringRuleInput(
 function toRuleRow(validated: ValidatedRecurringRule) {
   return {
     title: validated.title,
+    ...(validated.memo === undefined ? {} : { memo: validated.memo }),
     pattern: validated.pattern,
     weekdays: validated.weekdays,
     start_time: validated.startTime,
@@ -413,6 +420,9 @@ export async function updateRecurringRule(
     p_ends_on: nullableRpcArg(row.ends_on),
     p_threshold: utcThresholdIso,
     p_today: dateOnly,
+    ...(row.memo === undefined
+      ? {}
+      : { p_set_memo: true, p_memo: nullableRpcArg(row.memo) }),
   });
   if (error || data !== true) {
     return { ok: false };
@@ -518,6 +528,7 @@ export async function deleteRecurringOccurrence(
 interface RecurringRuleRow {
   id: string;
   title: string;
+  memo?: string | null;
   pattern: RecurringPattern;
   weekdays: number[] | null;
   start_time: string;
@@ -532,13 +543,14 @@ interface RecurringRuleRow {
 }
 
 const RULE_SELECT_COLUMNS =
-  "id, title, pattern, weekdays, start_time, end_time, timezone, starts_on, ends_on, origin, auto_adjust_enabled, last_learned_at, recurring_rule_pauses(starts_on, ends_on)";
+  "id, title, memo, pattern, weekdays, start_time, end_time, timezone, starts_on, ends_on, origin, auto_adjust_enabled, last_learned_at, recurring_rule_pauses(starts_on, ends_on)";
 
 /** DBの行をUI表示用の形(HH:mmに正規化)へ変換する */
 function toRuleSummary(rule: RecurringRuleRow): RecurringRuleSummary {
   return {
     id: rule.id,
     title: rule.title,
+    ...(rule.memo == null ? {} : { memo: rule.memo }),
     pattern: rule.pattern,
     weekdays: rule.weekdays,
     startTime: rule.start_time.slice(0, 5),
@@ -583,6 +595,7 @@ function toUtcDateString(iso: string, dayOffset: number): string {
 // --- 実体化(表示範囲の読み込み時に呼ぶ) ---
 
 export interface MaterializeOptions {
+  strict?: boolean;
   /**
    * 既存の行を上書きするルール(G-112)。既定は上書きしない(ignoreDuplicates)。
    * 自動調整の直後に、調整したルールの行を新しい値へそろえるために使う。
@@ -634,6 +647,8 @@ export async function materializeRecurringInstances(
       .select(RULE_SELECT_COLUMNS)
       // fetchRecurringRules と同じ並びにして、呼び出し側が戻り値をそのまま使えるようにする
       .order("created_at", { ascending: true });
+    if (rulesError && options?.strict)
+      throw new Error("繰り返し予定を読み込めませんでした");
     if (rulesError || !rules || rules.length === 0) {
       return [];
     }
@@ -670,6 +685,7 @@ export async function materializeRecurringInstances(
   } catch {
     // 部分取得を「例外なし」として扱うと削除済み予定が復活する。
     // 全件確認できないときは書き込まず、既存予定の表示を継続する(P16-data)。
+    if (options?.strict) throw new Error(exceptionsErrorMessage);
     console.error(exceptionsErrorMessage);
     return summaries;
   }
@@ -690,6 +706,7 @@ export async function materializeRecurringInstances(
     source: "app";
     google_event_id: string;
     title: string;
+    memo?: string;
     start_at: string;
     end_at: string;
   }[] = [];
@@ -718,6 +735,7 @@ export async function materializeRecurringInstances(
         source: "app",
         google_event_id: `${RECURRING_ID_PREFIX}${rule.id}:${occurrence.occurrenceDate}`,
         title: rule.title,
+        ...(rule.memo == null ? {} : { memo: rule.memo }),
         start_at: occurrence.startAt,
         end_at: occurrence.endAt,
       });
@@ -733,11 +751,16 @@ export async function materializeRecurringInstances(
     batch: typeof rows,
     ignoreDuplicates: boolean,
   ) => {
-    const { error } = await client.from("synced_events").upsert(batch, {
+    const updates = ignoreDuplicates
+      ? batch
+      : batch.map((row) => ({ ...row, occurrence_edited: false }));
+    const { error } = await client.from("synced_events").upsert(updates, {
       onConflict: "user_id,google_event_id",
       ignoreDuplicates,
     });
     if (error) {
+      if (options?.strict)
+        throw new Error("繰り返し予定の実体化に失敗しました");
       console.error("繰り返し予定の実体化に失敗しました", error);
     }
   };
@@ -781,7 +804,7 @@ async function findOverwritableEventIds(
   }
   const { data, error } = await client
     .from("synced_events")
-    .select("google_event_id")
+    .select("google_event_id, occurrence_edited")
     .eq("source", "app")
     .in("google_event_id", candidateIds)
     .gte("start_at", overwriteFrom.toISOString());
@@ -790,5 +813,9 @@ async function findOverwritableEventIds(
     console.error("上書き対象の既存の定期予定を確認できませんでした", error);
     return new Set();
   }
-  return new Set(data.map((row) => row.google_event_id));
+  return new Set(
+    data
+      .filter((row) => !row.occurrence_edited)
+      .map((row) => row.google_event_id),
+  );
 }

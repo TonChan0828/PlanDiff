@@ -1,5 +1,8 @@
 "use client";
 
+import { PlanMemoField } from "@/components/plan-memo-field";
+import { normalizePlanMemo } from "@/lib/calendar/memo";
+
 import { useState } from "react";
 import { format } from "date-fns";
 import { X } from "lucide-react";
@@ -23,6 +26,7 @@ import { DateTimeStepper } from "@/components/date-time-stepper";
 
 export interface AppEventPanelValues {
   title: string;
+  memo?: string | null;
   /** UTCのISO文字列 */
   startAt: string;
   /** UTCのISO文字列 */
@@ -31,6 +35,7 @@ export interface AppEventPanelValues {
 
 export interface RecurringSubmitValues {
   title: string;
+  memo?: string | null;
   pattern: RecurringPattern;
   weekdays: number[] | null;
   /** "HH:mm" 形式。端末ローカルタイムゾーンにおける時刻 */
@@ -86,6 +91,7 @@ export function AppEventPanel({
   error,
 }: AppEventPanelProps) {
   const [title, setTitle] = useState(initial.title);
+  const [memo, setMemo] = useState(initial.memo ?? "");
   const [startLocal, setStartLocal] = useState(() =>
     toLocalInputValue(initial.startAt),
   );
@@ -126,6 +132,13 @@ export function AppEventPanel({
     if (pending) {
       return;
     }
+    const normalizedMemo = normalizePlanMemo(memo);
+    if (normalizedMemo === undefined) {
+      setValidationError(M.eventMemoTooLong);
+      return;
+    }
+    const memoChange =
+      memo === (initial.memo ?? "") ? {} : { memo: normalizedMemo };
     if (title.trim().length === 0) {
       setValidationError(M.eventTitleRequired);
       return;
@@ -158,6 +171,7 @@ export function AppEventPanel({
       setValidationError(null);
       onSaveRecurring?.({
         title: title.trim(),
+        ...memoChange,
         pattern: recurrence,
         weekdays: recurrence === "weekly" ? weekdays : null,
         startTime: format(startDate, "HH:mm"),
@@ -172,6 +186,7 @@ export function AppEventPanel({
     setValidationError(null);
     onSave({
       title: title.trim(),
+      ...memoChange,
       startAt: startDate.toISOString(),
       endAt: endDate.toISOString(),
     });
@@ -275,6 +290,7 @@ export function AppEventPanel({
                 className="border-line bg-surface min-h-11 rounded-lg border px-3 text-sm disabled:opacity-50"
               />
             </label>
+            <PlanMemoField value={memo} onChange={setMemo} pending={pending} />
             <DateTimeStepper
               label={M.eventStartField}
               value={startLocal}

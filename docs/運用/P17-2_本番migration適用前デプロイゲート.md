@@ -61,16 +61,19 @@ npx supabase db diff --linked --schema public,private
 
 ## Vercel の設定の確認方法
 
-Deployment Checks の登録は Dashboard でしか確認できない(API では読めない)。
+Vercel の Dashboard か Checks v2 API で、公開前のチェック設定を確認できる。
 
-- 場所: Vercel → Project(plandiff)→ **Settings → Deployment Checks**
-- 正しい状態: GitHub の check として `Production migration history`(workflow `Production migration readiness`)が登録され、本番(Production)の公開の必須条件になっている
-- **2026-11-24 時点で、この画面での登録確認は未了**(ブラウザが Vercel 未ログインで、API でも読めないため)。以下の実績は間接的な根拠で、登録を保証しない
-  - 失敗側: 2026-10-25。migration 未適用のまま merge した deployment の公開が保留された(`docs/logs/2026-10-25.md`)
-  - 2026-11-21: merge 時はゲートが失敗し、migration を適用して Re-run で成功させた。そのあとの `vercel promote` は 409(昇格済み)だった。自動か手動かはログから分からない
-  - 成功側: 2026-11-24 の `ef3d1fe`(migration 適用済みで merge)。workflow 完了 14:06:31(UTC)の1秒後に alias が完了した。ただしビルド時間もほぼ同じ約22秒なので、**ゲートが待機した決定的な証拠ではない**
-  - deployment の `checks` には `deployment-alias` しか出ないため、Dashboard の画面で登録を直接確認すること
+- Dashboard は Vercel → Project (plandiff) → Settings → Deployment Checks を開く。
+- API は `vercel api "/v2/projects/<project-id>/checks?teamId=<team-id>"` で一覧を取得する。対象の設定は `source.kind: git-provider`、`source.provider: github`、`source.externalCheckName: Production migration history`、`blocks: deployment-alias`、`targets: ["production"]`。
+- 履歴は `/v2/projects/<project-id>/checks/<check-id>/runs` から取得する。`deploymentId` と `externalUrl` で Vercel のデプロイと GitHub Actions のジョブを対応づける。
+
+### 2026-11-28 の確認結果
+
+- 設定は Checks v2 API から取得し、上記の全項目が一致していた。プロジェクト API でも GitHub 連携と本番ドメインの自動割り当てを確認した。
+- 失敗時は、2026-10-25 のデプロイ `dpl_5K8TkWF897iASosmbsoBunBooxVH` に `failed` が記録されていた。当日の運用ログではマイグレーション適用前に公開が保留され、本番ドメインは前のデプロイを指していた。[GitHub Actions の失敗記録](https://github.com/TonChan0828/PlanDiff/actions/runs/40154132133/job/121051719188)・[当日の運用ログ](../logs/2026-10-25.md#本番の環境変数登録と公開)
+- 成功時は、コミット `be0ca48` のデプロイ `dpl_HuBUv4ddT6siUghzCGejtgdgLkwy` で `succeeded` を確認した。Vercel の記録では、ビルドが `READY` になってからチェック完了まで526ミリ秒、本番ドメインの割り当てまで745ミリ秒かかった。チェックが成功してから公開され、デプロイは `PROMOTED` になった。[GitHub Actions の成功記録](https://github.com/TonChan0828/PlanDiff/actions/runs/45625784114/job/139245469063)
+- 承認済みの G-111 仕様に沿って、履歴を読み取る方法で失敗と成功を確認した。
 
 Supabase GitHub IntegrationがDashboardで別途有効な場合、このWorkflowとは独立してmigrationを適用することがある。本PRはその外部設定を確認・変更しない。Deployment Checkはremote履歴が一致するまでアプリの昇格を保留する。
 
-参照: [Supabase database migrations](https://supabase.com/docs/guides/deployment/database-migrations)、[Supabase Personal Access Tokens](https://supabase.com/docs/guides/platform/personal-access-tokens)、[Vercel Deployment Checks](https://vercel.com/docs/deployment-checks)
+参照: [Supabase database migrations](https://supabase.com/docs/guides/deployment/database-migrations)、[Supabase Personal Access Tokens](https://supabase.com/docs/guides/platform/personal-access-tokens)、[Vercel Deployment Checks](https://vercel.com/docs/deployment-checks)、[Vercel REST API](https://vercel.com/docs/rest-api)

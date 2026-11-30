@@ -189,6 +189,7 @@ export type Database = {
           id: string
           inactivity_since: string
           last_learned_at: string | null
+          memo: string | null
           origin: string
           pattern: string
           pause_review_after: string | null
@@ -208,6 +209,7 @@ export type Database = {
           id?: string
           inactivity_since?: string
           last_learned_at?: string | null
+          memo?: string | null
           origin?: string
           pattern: string
           pause_review_after?: string | null
@@ -227,6 +229,7 @@ export type Database = {
           id?: string
           inactivity_since?: string
           last_learned_at?: string | null
+          memo?: string | null
           origin?: string
           pattern?: string
           pause_review_after?: string | null
@@ -245,6 +248,8 @@ export type Database = {
           end_at: string
           google_event_id: string
           id: string
+          memo: string | null
+          occurrence_edited: boolean
           source: string
           span: unknown
           start_at: string
@@ -256,6 +261,8 @@ export type Database = {
           end_at: string
           google_event_id: string
           id?: string
+          memo?: string | null
+          occurrence_edited?: boolean
           source?: string
           span?: unknown
           start_at: string
@@ -267,6 +274,8 @@ export type Database = {
           end_at?: string
           google_event_id?: string
           id?: string
+          memo?: string | null
+          occurrence_edited?: boolean
           source?: string
           span?: unknown
           start_at?: string
@@ -353,17 +362,30 @@ export type Database = {
         Args: { p_action: string; p_rule_id: string }
         Returns: boolean
       }
+      split_recurring_rule_for_drag: {
+        Args: {
+          p_event_id: string
+          p_expected_end: string
+          p_expected_start: string
+          p_new_end: string
+          p_new_start: string
+        }
+        Returns: string
+      }
       start_timer: {
         Args: { p_google_event_id?: string; p_title: string }
         Returns: undefined
       }
       stop_timer: { Args: never; Returns: undefined }
+      stop_timer_if_current: { Args: { p_entry_id: string }; Returns: boolean }
       update_recurring_rule: {
         Args: {
           p_end_time: string
           p_ends_on: string
+          p_memo?: string
           p_pattern: string
           p_rule_id: string
+          p_set_memo?: boolean
           p_start_time: string
           p_starts_on: string
           p_threshold: string

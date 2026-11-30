@@ -13,7 +13,7 @@ import type { RunningEntry } from "@/lib/timer/types";
 
 interface RunningTimerHeroProps {
   entry: RunningEntry;
-  onStop: () => void;
+  onStop?: () => void;
   stopping: boolean;
   onEditStart: () => void;
   /** 紐づく予定。止め忘れの警告に使う(G-91) */
@@ -75,14 +75,16 @@ export function RunningTimerHero({
           開始 <span className="font-mono tabular-nums">{startTime}</span>{" "}
           を変更
         </button>
-        <button
-          type="button"
-          onClick={onStop}
-          disabled={stopping}
-          className="bg-danger hover:bg-danger/90 rounded-control-lg inline-flex min-h-12 flex-1 items-center justify-center text-sm font-extrabold text-white transition-colors disabled:opacity-50"
-        >
-          {T.stop}
-        </button>
+        {onStop ? (
+          <button
+            type="button"
+            onClick={onStop}
+            disabled={stopping}
+            className="bg-danger hover:bg-danger/90 rounded-control-lg inline-flex min-h-12 flex-1 items-center justify-center text-sm font-extrabold text-white transition-colors disabled:opacity-50"
+          >
+            {T.stop}
+          </button>
+        ) : null}
       </div>
     </section>
   );

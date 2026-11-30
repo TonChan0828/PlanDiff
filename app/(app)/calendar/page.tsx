@@ -1,8 +1,15 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { CalendarView } from "@/components/calendar-view";
-import { fetchSyncedEvents } from "@/lib/calendar/events";
+import {
+  fetchSyncedEvents,
+  fetchSyncedEventsInRange,
+} from "@/lib/calendar/events";
 import { CALENDAR_MESSAGES as M } from "@/lib/calendar/messages";
+import { monthRange } from "@/lib/calendar/month";
+import { materializeRecurringInstances } from "@/lib/calendar/recurring";
+import { readTimezoneCookie } from "@/lib/time/timezone-cookie.server";
+import { resolveNowInTimezone } from "@/lib/time/now-in-timezone";
 import { prepareRecurringEvents } from "@/lib/calendar/recurring-sync";
 import { fetchRulePauseSuggestions } from "@/lib/calendar/rule-pausing";
 import { parseDateParam } from "@/lib/calendar/view-date";
@@ -15,6 +22,7 @@ import {
   fetchRunningEntry,
   fetchSuggestionSourceEntries,
   fetchTimeEntries,
+  fetchTimeEntriesInRange,
 } from "@/lib/timer/entries";
 
 export const metadata: Metadata = {
@@ -70,6 +78,43 @@ export default async function CalendarPage({
       .eq("id", sessionUser.id)
       .single(),
   );
+  if (viewParam === "month") {
+    const profileResult = await profilePromise;
+    if (shouldRedirectToOnboarding(profileResult.data)) redirect("/onboarding");
+    const zonedNow = resolveNowInTimezone(await readTimezoneCookie(), now);
+    const anchor = parseDateParam(dateParam, zonedNow) ?? zonedNow;
+    const range = monthRange(anchor);
+    const content = await Promise.all([
+      materializeRecurringInstances(supabase, anchor, range, undefined, {
+        strict: true,
+      }).then(() => fetchSyncedEventsInRange(supabase, range)),
+      fetchTimeEntriesInRange(supabase, range),
+    ]).catch(() => null);
+    const [runningEntry, tokenResult] = await Promise.all([
+      fetchRunningEntry(supabase).catch(() => null),
+      googleEnabled
+        ? getGoogleRefreshToken(sessionUser.id)
+        : Promise.resolve(null),
+    ]);
+
+    return (
+      <main className="flex min-h-0 w-full flex-1 flex-col px-3 pt-3 pb-2 sm:px-5 lg:px-4">
+        <h1 className="sr-only">{M.heading}</h1>
+        <CalendarView
+          viewParam="month"
+          dateParam={dateParam}
+          events={content?.[0] ?? []}
+          timeEntries={content?.[1] ?? []}
+          monthFailed={!content}
+          runningEntry={runningEntry}
+          googleEnabled={googleEnabled}
+          googleConnected={Boolean(tokenResult?.ok && tokenResult.refreshToken)}
+          startCreating={createParam === "1"}
+        />
+      </main>
+    );
+  }
+
   const [profileResult, prepared] = await Promise.all([
     profilePromise,
     prepareRecurringEvents(supabase, {

@@ -5,6 +5,9 @@ import { CALENDAR_MESSAGES } from "@/lib/calendar/messages";
 export const TIMER_MESSAGES = {
   startError: "タイマーを開始できませんでした",
   stopError: "タイマーを停止できませんでした",
+  globalTimerHeading: "実行中のタイマー",
+  globalTimerElapsed: "タイマーの経過時間",
+  globalTimerStopping: "タイマーを停止しています",
   stop: "停止",
   recording: "記録中",
   untitled: CALENDAR_MESSAGES.untitled,

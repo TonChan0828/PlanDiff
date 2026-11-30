@@ -21,6 +21,7 @@ export interface EntryDayGroup {
 export function groupEntriesByDay(
   entries: TimeEntryItem[],
   now: Date,
+  excludeFuture = true,
 ): EntryDayGroup[] {
   const today = startOfDay(now);
   const buckets = new Map<string, TimeEntryItem[]>();
@@ -29,7 +30,7 @@ export function groupEntriesByDay(
     const start = parseISO(entry.startAt);
     const day = startOfDay(start);
     // 未来日は表示しない(取得範囲に混じり得るため念のため除外)
-    if (day.getTime() > today.getTime()) {
+    if (excludeFuture && day.getTime() > today.getTime()) {
       continue;
     }
     const key = format(day, "yyyy-MM-dd");

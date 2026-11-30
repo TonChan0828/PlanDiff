@@ -1,5 +1,8 @@
 "use client";
 
+import { PlanMemoField } from "@/components/plan-memo-field";
+import { normalizePlanMemo } from "@/lib/calendar/memo";
+
 import { useState } from "react";
 import { X } from "lucide-react";
 import { CALENDAR_MESSAGES as M } from "@/lib/calendar/messages";
@@ -19,6 +22,7 @@ import {
 
 export interface RecurringRulePanelValues {
   title: string;
+  memo?: string | null;
   pattern: RecurringPattern;
   weekdays: number[] | null;
   /** "HH:mm" 形式 */
@@ -53,6 +57,7 @@ export function RecurringRulePanel({
   onDisableLearning,
 }: RecurringRulePanelProps) {
   const [title, setTitle] = useState(initial.title);
+  const [memo, setMemo] = useState(initial.memo ?? "");
   const [pattern, setPattern] = useState<RecurringPattern>(initial.pattern);
   const [weekdays, setWeekdays] = useState<number[]>(initial.weekdays ?? []);
   const [startTime, setStartTime] = useState(initial.startTime);
@@ -110,6 +115,13 @@ export function RecurringRulePanel({
     if (pending) {
       return;
     }
+    const normalizedMemo = normalizePlanMemo(memo);
+    if (normalizedMemo === undefined) {
+      setValidationError(M.eventMemoTooLong);
+      return;
+    }
+    const memoChange =
+      memo === (initial.memo ?? "") ? {} : { memo: normalizedMemo };
     if (title.trim().length === 0) {
       setValidationError(M.eventTitleRequired);
       return;
@@ -133,6 +145,7 @@ export function RecurringRulePanel({
     setValidationError(null);
     onSave({
       title: title.trim(),
+      ...memoChange,
       pattern,
       weekdays: pattern === "weekly" ? weekdays : null,
       startTime,
@@ -263,6 +276,7 @@ export function RecurringRulePanel({
                 className="border-line bg-surface min-h-11 rounded-lg border px-3 text-sm disabled:opacity-50"
               />
             </label>
+            <PlanMemoField value={memo} onChange={setMemo} pending={pending} />
             <label className="flex flex-col gap-1 text-sm">
               <span>{M.recurrenceField}</span>
               <select
