@@ -206,7 +206,11 @@ test("G-105 S2/S3/S4: 375pxで開始し、サマリーへ移動して別タブ�
 });
 
 async function touchDrag(page: Page, handle: Locator, dy: number) {
-  await handle.scrollIntoViewIfNeeded();
+  // 真ん中へスクロールして移動先にも余白を取り、押せる状態になってからタッチを送る。
+  await handle.evaluate((element) =>
+    element.scrollIntoView({ block: "center", inline: "nearest" }),
+  );
+  await handle.click({ trial: true });
   const position = await handle.boundingBox();
   if (!position) throw new Error("No drag handle");
   const x = position.x + position.width / 2;
@@ -248,7 +252,10 @@ test("G-106 S4: 375pxで予定をタッチで移動・伸縮して保存でき�
   });
   expect(error).toBeNull();
   await login(page, testUser);
+  await page.clock.setFixedTime(new Date(`${testUser.date}T20:30:00+09:00`));
   await page.goto(`/calendar?view=day&date=${testUser.date}`);
+  // 日付の週一覧はハイドレーション後に描画される。初期スクロールと競合させない。
+  await expect(page.locator('button[aria-current="date"]')).toBeVisible();
   const move = page.getByRole("button", { name: `${title}を移動` });
   const resize = page.getByRole("button", { name: `${title}の終了を調整` });
   const dialog = page.getByRole("dialog", { name: "変更後の日時を確認" });
@@ -259,10 +266,14 @@ test("G-106 S4: 375pxで予定をタッチで移動・伸縮して保存でき�
   await page.screenshot({ path: test.info().outputPath("drag.png") });
   await dialog.getByRole("button", { name: "変更を保存" }).click();
   await expect(dialog).toHaveCount(0);
+  const grid = page.getByTestId("calendar-grid");
+  await expect(grid.getByText("11:45〜12:45")).toBeVisible();
+  await expect(grid).toHaveAttribute("aria-busy", "false");
   await touchDrag(page, resize, -14);
   await expect(dialog.getByText(/11:45.*12:30/)).toBeVisible();
   await dialog.getByRole("button", { name: "変更を保存" }).click();
   await expect(dialog).toHaveCount(0);
+  await expect(grid.getByText("11:45〜12:30")).toBeVisible();
   await page.reload();
   await move.click();
   await expect(page.getByRole("dialog", { name: "予定を編集" })).toBeVisible();
