@@ -1,5 +1,6 @@
 "use server";
 
+import { isReminderMode } from "@/lib/notifications/plan-reminder";
 import { redirect } from "next/navigation";
 import {
   deleteGoogleRefreshToken,
@@ -34,4 +35,24 @@ export async function deleteAccountAction() {
   }
   await supabase.auth.signOut();
   redirect("/login?deleted=1");
+}
+
+export async function savePlanReminderMode(formData: FormData) {
+  const supabase = await createClient();
+  const sessionUser = await getSessionUser(supabase);
+  if (!sessionUser) redirect("/login");
+
+  const mode = formData.get("mode");
+  if (!isReminderMode(mode))
+    redirect("/settings?error=plan_reminder_save_failed");
+
+  const { data, error } = await supabase
+    .from("profiles")
+    .update({ plan_reminder_mode: mode })
+    .eq("id", sessionUser.id)
+    .select("id")
+    .single();
+  if (error || !data) redirect("/settings?error=plan_reminder_save_failed");
+
+  redirect("/settings?planReminder=saved");
 }

@@ -592,6 +592,120 @@ function toUtcDateString(iso: string, dayOffset: number): string {
   return date.toISOString().slice(0, 10);
 }
 
+const RECURRING_EXCEPTIONS_ERROR =
+  "繰り返し予定の削除例外を読み込めませんでした";
+
+/** 保存前の定期予定を計算します。通知から使うときもユーザーを明示します。 */
+export async function previewRecurringEvents(
+  client: AppSupabaseClient,
+  userId: string,
+  range: SyncRange,
+) {
+  const rules = await fetchAllPages(
+    (from, to) =>
+      client
+        .from("recurring_rules")
+        .select(RULE_SELECT_COLUMNS)
+        .eq("user_id", userId)
+        .eq("recurring_rule_pauses.user_id", userId)
+        .lte("starts_on", toUtcDateString(range.timeMax, 1))
+        .or(`ends_on.is.null,ends_on.gte.${toUtcDateString(range.timeMin, -1)}`)
+        .order("id")
+        .range(from, to),
+    "通知対象の繰り返し予定を読み込めませんでした",
+  );
+  return buildRecurringEventRows(
+    client,
+    userId,
+    range,
+    (rules as unknown as RecurringRuleRow[]).map(toRuleSummary),
+  );
+}
+
+async function buildRecurringEventRows(
+  client: AppSupabaseClient,
+  userId: string,
+  range: SyncRange,
+  rules: RecurringRuleSummary[],
+) {
+  if (rules.length === 0) return [];
+  const ruleIds = rules.map((rule) => rule.id);
+
+  // 例外は全期間ではなく実体化範囲だけを取る(P6-1)。UNIQUE(rule_id, occurrence_date)が効く。
+  // occurrence_date はルールのタイムゾーンの日付なので、UTC範囲との差を吸収するため前後1日を足す
+  const exceptions = await fetchAllPages<{
+    rule_id: string;
+    occurrence_date: string;
+  }>(
+    (from, to) =>
+      client
+        .from("recurring_exceptions")
+        .select("rule_id, occurrence_date")
+        .eq("user_id", userId)
+        .in("rule_id", ruleIds)
+        .gte("occurrence_date", toUtcDateString(range.timeMin, -1))
+        .lte("occurrence_date", toUtcDateString(range.timeMax, 1))
+        .order("rule_id", { ascending: true })
+        .order("occurrence_date", { ascending: true })
+        .range(from, to),
+    RECURRING_EXCEPTIONS_ERROR,
+  );
+
+  const exceptionsByRule = new Map<string, Set<string>>();
+  for (const exception of exceptions) {
+    const ruleId = exception.rule_id;
+    const set = exceptionsByRule.get(ruleId) ?? new Set<string>();
+    set.add(exception.occurrence_date);
+    exceptionsByRule.set(ruleId, set);
+  }
+
+  const rangeStart = new Date(range.timeMin);
+  const rangeEnd = new Date(range.timeMax);
+
+  const rows: {
+    user_id: string;
+    source: "app";
+    google_event_id: string;
+    title: string;
+    memo?: string;
+    start_at: string;
+    end_at: string;
+  }[] = [];
+
+  for (const rule of rules) {
+    const ruleInput: RecurringRuleInput = {
+      pattern: rule.pattern,
+      weekdays: rule.weekdays,
+      startTime: rule.startTime,
+      endTime: rule.endTime,
+      timezone: rule.timezone,
+      startsOn: rule.startsOn,
+      endsOn: rule.endsOn,
+    };
+    const occurrences = expandOccurrences(ruleInput, rangeStart, rangeEnd);
+    const excluded = exceptionsByRule.get(rule.id) ?? new Set<string>();
+    for (const occurrence of occurrences) {
+      if (
+        excluded.has(occurrence.occurrenceDate) ||
+        isOccurrencePaused(rule, occurrence.occurrenceDate)
+      ) {
+        continue;
+      }
+      rows.push({
+        user_id: userId,
+        source: "app",
+        google_event_id: `${RECURRING_ID_PREFIX}${rule.id}:${occurrence.occurrenceDate}`,
+        title: rule.title,
+        ...(rule.memo == null ? {} : { memo: rule.memo }),
+        start_at: occurrence.startAt,
+        end_at: occurrence.endAt,
+      });
+    }
+  }
+
+  return rows;
+}
+
 // --- 実体化(表示範囲の読み込み時に呼ぶ) ---
 
 export interface MaterializeOptions {
@@ -658,88 +772,18 @@ export async function materializeRecurringInstances(
     return summaries;
   }
 
-  const ruleIds = summaries.map((rule) => rule.id);
-
-  // 例外は全期間ではなく実体化範囲だけを取る(P6-1)。UNIQUE(rule_id, occurrence_date)が効く。
-  // occurrence_date はルールのタイムゾーンの日付なので、UTC範囲との差を吸収するため前後1日を足す
-  let exceptions: { rule_id: string; occurrence_date: string }[];
-  const exceptionsErrorMessage = "繰り返し予定の削除例外を読み込めませんでした";
+  let rows: Awaited<ReturnType<typeof buildRecurringEventRows>>;
   try {
-    exceptions = await fetchAllPages<{
-      rule_id: string;
-      occurrence_date: string;
-    }>(
-      (from, to) =>
-        client
-          .from("recurring_exceptions")
-          .select("rule_id, occurrence_date")
-          .in("rule_id", ruleIds)
-          .gte("occurrence_date", toUtcDateString(range.timeMin, -1))
-          .lte("occurrence_date", toUtcDateString(range.timeMax, 1))
-          // UNIQUE(rule_id, occurrence_date)によってページ間の順序を確定する。
-          .order("rule_id", { ascending: true })
-          .order("occurrence_date", { ascending: true })
-          .range(from, to),
-      exceptionsErrorMessage,
+    rows = await buildRecurringEventRows(
+      client,
+      sessionUser.id,
+      range,
+      summaries,
     );
-  } catch {
-    // 部分取得を「例外なし」として扱うと削除済み予定が復活する。
-    // 全件確認できないときは書き込まず、既存予定の表示を継続する(P16-data)。
-    if (options?.strict) throw new Error(exceptionsErrorMessage);
-    console.error(exceptionsErrorMessage);
+  } catch (cause) {
+    if (options?.strict) throw cause;
+    console.error(RECURRING_EXCEPTIONS_ERROR);
     return summaries;
-  }
-
-  const exceptionsByRule = new Map<string, Set<string>>();
-  for (const exception of exceptions) {
-    const ruleId = exception.rule_id as string;
-    const set = exceptionsByRule.get(ruleId) ?? new Set<string>();
-    set.add(exception.occurrence_date as string);
-    exceptionsByRule.set(ruleId, set);
-  }
-
-  const rangeStart = new Date(range.timeMin);
-  const rangeEnd = new Date(range.timeMax);
-
-  const rows: {
-    user_id: string;
-    source: "app";
-    google_event_id: string;
-    title: string;
-    memo?: string;
-    start_at: string;
-    end_at: string;
-  }[] = [];
-
-  for (const rule of summaries) {
-    const ruleInput: RecurringRuleInput = {
-      pattern: rule.pattern,
-      weekdays: rule.weekdays,
-      startTime: rule.startTime,
-      endTime: rule.endTime,
-      timezone: rule.timezone,
-      startsOn: rule.startsOn,
-      endsOn: rule.endsOn,
-    };
-    const occurrences = expandOccurrences(ruleInput, rangeStart, rangeEnd);
-    const excluded = exceptionsByRule.get(rule.id) ?? new Set<string>();
-    for (const occurrence of occurrences) {
-      if (
-        excluded.has(occurrence.occurrenceDate) ||
-        isOccurrencePaused(rule, occurrence.occurrenceDate)
-      ) {
-        continue;
-      }
-      rows.push({
-        user_id: sessionUser.id,
-        source: "app",
-        google_event_id: `${RECURRING_ID_PREFIX}${rule.id}:${occurrence.occurrenceDate}`,
-        title: rule.title,
-        ...(rule.memo == null ? {} : { memo: rule.memo }),
-        start_at: occurrence.startAt,
-        end_at: occurrence.endAt,
-      });
-    }
   }
 
   if (rows.length === 0) {

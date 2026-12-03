@@ -10,6 +10,28 @@ export const NOTIFICATION_MESSAGES = {
   // public/sw.js にも同じ文言がある。変更するときは両方直すこと
   staleTimerFallbackBody: "計測しっぱなしの記録があります",
 
+  planReminderTitle: "予定のお知らせ",
+  planReminderBody: (title: string, kind: "start" | "end") =>
+    kind === "start"
+      ? `『${title}』の開始時間です`
+      : `『${title}』の終了時間です`,
+  planReminderSetting: "予定の開始・終了通知",
+  planReminderModes: {
+    off: "OFF",
+    start: "開始のみ",
+    end: "終了のみ",
+    both: "両方",
+  },
+  planReminderDescription:
+    "この設定はアカウント共通です。通知を有効にした端末に届きます。",
+  planReminderSave: "保存",
+  planReminderSaved: "通知設定を保存しました",
+  planReminderSaveFailed:
+    "通知設定を保存できませんでした。もう一度お試しください",
+  planReminderUnavailable: "通知設定を読み込めませんでした",
+  planReminderOpenTimer: "この予定の計測を開始",
+  planReminderStopTimer: "この予定の計測を停止",
+
   // 設定画面
   sectionHeading: "通知",
   description:

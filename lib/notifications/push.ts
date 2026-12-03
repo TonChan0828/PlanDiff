@@ -40,9 +40,17 @@ export function resetVapidForTest(): void {
   vapidConfigured = false;
 }
 
-export async function sendStaleTimerPush(
+export function sendStaleTimerPush(
   subscription: PushSubscriptionRecord,
   payload: StaleTimerPayload,
+): Promise<PushSendResult> {
+  return sendPush(subscription, payload);
+}
+
+export async function sendPush(
+  subscription: PushSubscriptionRecord,
+  payload: { title: string; body: string; tag: string; url: string },
+  ttl?: number,
 ): Promise<PushSendResult> {
   const validated = parsePushSubscription({
     endpoint: subscription.endpoint,
@@ -63,7 +71,9 @@ export async function sendStaleTimerPush(
         keys: { p256dh: subscription.p256dhKey, auth: subscription.authKey },
       },
       JSON.stringify(payload),
-      { timeout: 5000 },
+      ttl === undefined
+        ? { timeout: 5000 }
+        : { timeout: 5000, TTL: ttl, urgency: "high" },
     );
     return { ok: true };
   } catch (cause) {

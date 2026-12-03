@@ -1,5 +1,6 @@
 "use client";
 
+import { NOTIFICATION_MESSAGES as N } from "@/lib/notifications/messages";
 import { usePlanDrag } from "@/lib/calendar/use-plan-drag";
 import { dragPlanAction } from "@/lib/calendar/plan-drag-action";
 import { followingRuleTimes, type PlanTimes } from "@/lib/calendar/plan-drag";
@@ -182,6 +183,7 @@ interface CalendarViewProps {
   runningEntry?: RunningEntry | null;
   viewParam?: string;
   dateParam?: string;
+  reminderEventKey?: string;
   /** Googleカレンダー連携済みか(サーバーで取得した初期状態。任意連携のためfalseでも表示は継続する) */
   googleConnected?: boolean;
   /** Google連携機能が有効か(凍結フラグ。falseなら同期・更新ボタン・バナーを出さない。P2-5) */
@@ -206,6 +208,7 @@ export function CalendarView({
   runningEntry = null,
   viewParam,
   dateParam,
+  reminderEventKey,
   googleConnected = true,
   googleEnabled = true,
   recurringRules = [],
@@ -488,6 +491,16 @@ export function CalendarView({
       "optimistic-restart",
     );
   };
+
+  const reminderEvent = reminderEventKey
+    ? events.find(
+        (event) =>
+          event.id === reminderEventKey ||
+          event.googleEventId === reminderEventKey,
+      )
+    : undefined;
+  const reminderIsRunning =
+    running?.googleEventId === reminderEvent?.googleEventId;
 
   const handleBlockTap = (event: CalendarViewEvent) => {
     if (running && running.googleEventId === event.googleEventId) {
@@ -1073,6 +1086,27 @@ export function CalendarView({
             rules={recurringRules}
             now={reviewNow}
           />
+        ) : null}
+
+        {view === "day" && reminderEvent ? (
+          <section
+            aria-label={N.planReminderTitle}
+            className="border-line bg-surface flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3"
+          >
+            <p className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">
+              {reminderEvent.title}
+            </p>
+            <button
+              type="button"
+              disabled={timerPending}
+              onClick={() => handleBlockTap(reminderEvent)}
+              className="border-line hover:bg-ink/5 rounded-control min-h-11 border px-3 text-sm font-medium"
+            >
+              {reminderIsRunning
+                ? N.planReminderStopTimer
+                : N.planReminderOpenTimer}
+            </button>
+          </section>
         ) : null}
 
         {view === "day" && selectedDate && now ? (

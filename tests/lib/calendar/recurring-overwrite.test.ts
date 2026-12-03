@@ -51,7 +51,7 @@ function createClient(options: MockOptions = {}) {
     }
     if (table === "recurring_exceptions") {
       const builder: Record<string, unknown> = {};
-      for (const name of ["select", "in", "gte", "lte", "order"]) {
+      for (const name of ["select", "eq", "in", "gte", "lte", "order"]) {
         builder[name] = () => builder;
       }
       builder.range = () => Promise.resolve({ data: [], error: null });
