@@ -65,6 +65,7 @@ function createMaterializeMock(options: MaterializeMockOptions = {}) {
     if (table === "recurring_exceptions") {
       const builder: Record<string, unknown> = {};
       builder.select = () => builder;
+      builder.eq = () => builder;
       builder.in = (column: string, value: unknown) => {
         exceptionFilters[`in:${column}`] = value;
         return builder;

@@ -31,27 +31,33 @@ self.addEventListener("push", (event) => {
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const targetUrl =
-    (event.notification.data && event.notification.data.url) || DEFAULT_URL;
+  const path = event.notification.data?.url || DEFAULT_URL;
+  let target = new URL(DEFAULT_URL, self.location.origin);
+  try {
+    const requested = new URL(path, self.location.origin);
+    if (requested.origin === self.location.origin) target = requested;
+  } catch {
+    // Keep the default destination if the payload URL is invalid.
+  }
 
   event.waitUntil(
-    self.clients
-      .matchAll({ type: "window", includeUncontrolled: true })
-      .then((clientList) => {
-        for (const client of clientList) {
-          // 既に開いている PlanDiff があればそれを使う(二重起動を避ける)
-          if (client.url.includes(targetUrl) && "focus" in client) {
-            return client.focus();
-          }
+    (async () => {
+      const clients = await self.clients.matchAll({
+        type: "window",
+        includeUncontrolled: true,
+      });
+      const current = clients.find((client) => client.url === target.href);
+      if (current) return current.focus();
+
+      for (const client of clients) {
+        try {
+          const navigated = await client.navigate(target.href);
+          if (navigated) return navigated.focus();
+        } catch {
+          // A window may have closed after matchAll.
         }
-        for (const client of clientList) {
-          if ("navigate" in client && "focus" in client) {
-            return client
-              .navigate(targetUrl)
-              .then((navigated) => (navigated ? navigated.focus() : undefined));
-          }
-        }
-        return self.clients.openWindow(targetUrl);
-      }),
+      }
+      return self.clients.openWindow(target.href);
+    })(),
   );
 });

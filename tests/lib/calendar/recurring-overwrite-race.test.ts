@@ -63,7 +63,7 @@ function createStore(interleaveAt: number) {
   const from = vi.fn((name: string) => {
     if (name === "recurring_exceptions") {
       const builder: Record<string, unknown> = {};
-      for (const method of ["select", "in", "gte", "lte", "order"]) {
+      for (const method of ["select", "eq", "in", "gte", "lte", "order"]) {
         builder[method] = () => builder;
       }
       builder.range = () => Promise.resolve({ data: [], error: null });

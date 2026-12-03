@@ -34,6 +34,41 @@ export type Database = {
         }
         Relationships: []
       }
+      plan_reminder_deliveries: {
+        Row: {
+          claimed_at: string
+          event_key: string
+          kind: string
+          outcome: string
+          scheduled_at: string
+          subscription_id: string
+        }
+        Insert: {
+          claimed_at?: string
+          event_key: string
+          kind: string
+          outcome?: string
+          scheduled_at: string
+          subscription_id: string
+        }
+        Update: {
+          claimed_at?: string
+          event_key?: string
+          kind?: string
+          outcome?: string
+          scheduled_at?: string
+          subscription_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "plan_reminder_deliveries_subscription_id_fkey"
+            columns: ["subscription_id"]
+            isOneToOne: false
+            referencedRelation: "push_subscriptions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       pro_interest_events: {
         Row: {
           created_at: string
@@ -58,6 +93,7 @@ export type Database = {
           display_name: string
           id: string
           onboarded_at: string | null
+          plan_reminder_mode: string
           updated_at: string
         }
         Insert: {
@@ -65,6 +101,7 @@ export type Database = {
           display_name?: string
           id: string
           onboarded_at?: string | null
+          plan_reminder_mode?: string
           updated_at?: string
         }
         Update: {
@@ -72,6 +109,7 @@ export type Database = {
           display_name?: string
           id?: string
           onboarded_at?: string | null
+          plan_reminder_mode?: string
           updated_at?: string
         }
         Relationships: []
@@ -341,6 +379,17 @@ export type Database = {
         }
         Returns: boolean
       }
+      claim_plan_reminder: {
+        Args: {
+          p_event_key: string
+          p_kind: string
+          p_scheduled_at: string
+          p_subscription_id: string
+          p_user_id: string
+          p_virtual: boolean
+        }
+        Returns: boolean
+      }
       get_recurring_pause_suggestions: {
         Args: { p_now?: string }
         Returns: {
@@ -349,6 +398,13 @@ export type Database = {
           rule_id: string
           timezone: string
           title: string
+        }[]
+      }
+      list_plan_reminder_accounts: {
+        Args: { p_after: string; p_through: string }
+        Returns: {
+          mode: string
+          user_id: string
         }[]
       }
       record_pro_interest_limited: {

@@ -18,12 +18,15 @@ import SettingsPage from "@/app/(app)/settings/page";
 
 const createClientMock = vi.mocked(createClient);
 const getGoogleRefreshTokenMock = vi.mocked(getGoogleRefreshToken);
+const profileSingle = vi.fn();
 
 beforeEach(() => {
   vi.clearAllMocks();
   // P2-5: フラグ未設定=凍結のため、既存(P1-3)のシナリオはフラグONで検証する
   vi.stubEnv("GOOGLE_INTEGRATION_ENABLED", "true");
+  profileSingle.mockResolvedValue({ data: { plan_reminder_mode: "off" } });
   createClientMock.mockResolvedValue({
+    from: () => ({ select: () => ({ eq: () => ({ single: profileSingle }) }) }),
     auth: {
       getUser: vi.fn().mockResolvedValue({
         data: { user: { id: "u1", email: "user@example.com" } },
@@ -37,6 +40,21 @@ afterEach(() => {
 });
 
 describe("設定ページ", () => {
+  it("S5: 保存済みの予定通知設定を表示する", async () => {
+    vi.stubEnv("GOOGLE_INTEGRATION_ENABLED", "false");
+    profileSingle.mockResolvedValue({ data: { plan_reminder_mode: "end" } });
+    render(
+      await SettingsPage({
+        searchParams: Promise.resolve({ planReminder: "saved" }),
+      }),
+    );
+
+    const mode = screen.getByRole("combobox", { name: "予定の開始・終了通知" });
+    expect(mode).toHaveValue("end");
+    expect(screen.getAllByRole("option")).toHaveLength(4);
+    expect(screen.getByText("通知設定を保存しました")).toBeInTheDocument();
+  });
+
   it("S21: 連携済みの場合は「連携済み」表示と解除ボタンが表示される", async () => {
     getGoogleRefreshTokenMock.mockResolvedValue({
       ok: true,

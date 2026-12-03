@@ -13,6 +13,7 @@ import { resolveNowInTimezone } from "@/lib/time/now-in-timezone";
 import { prepareRecurringEvents } from "@/lib/calendar/recurring-sync";
 import { fetchRulePauseSuggestions } from "@/lib/calendar/rule-pausing";
 import { parseDateParam } from "@/lib/calendar/view-date";
+import { isIdentifier } from "@/lib/security/input";
 import { isGoogleIntegrationEnabled } from "@/lib/google/integration-flag";
 import { shouldRedirectToOnboarding } from "@/lib/onboarding/status";
 import { getGoogleRefreshToken } from "@/lib/supabase/admin";
@@ -33,6 +34,7 @@ interface CalendarSearchParams {
   view?: string | string[];
   date?: string | string[];
   create?: string | string[];
+  event?: string | string[];
 }
 
 function firstParam(value: string | string[] | undefined): string | undefined {
@@ -49,6 +51,7 @@ export default async function CalendarPage({
   const viewParam = firstParam(params.view);
   const dateParam = firstParam(params.date);
   const createParam = firstParam(params.create);
+  const eventParam = firstParam(params.event);
 
   const supabase = await createClient();
   const sessionUser = await getSessionUser(supabase);
@@ -169,6 +172,11 @@ export default async function CalendarPage({
         runningEntry={runningEntry}
         viewParam={viewParam}
         dateParam={dateParam}
+        reminderEventKey={
+          viewParam === "day" && isIdentifier(eventParam)
+            ? eventParam
+            : undefined
+        }
         startCreating={createParam === "1"}
         googleConnected={googleConnected}
         googleEnabled={googleEnabled}

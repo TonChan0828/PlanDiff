@@ -1,12 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { signOutAction } from "@/app/(app)/actions";
-import { disconnectGoogleAction } from "@/app/(app)/settings/actions";
+import {
+  disconnectGoogleAction,
+  savePlanReminderMode,
+} from "@/app/(app)/settings/actions";
 import { DeleteAccountSection } from "@/components/delete-account-section";
 import { NotificationSettings } from "@/components/notification-settings";
 import { ThemeSelector } from "@/components/theme-selector";
 import { isGoogleIntegrationEnabled } from "@/lib/google/integration-flag";
 import { NOTIFICATION_MESSAGES as N } from "@/lib/notifications/messages";
+import { isReminderMode } from "@/lib/notifications/plan-reminder";
 import { SETTINGS_MESSAGES as M } from "@/lib/settings/messages";
 import { getGoogleRefreshToken } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -29,12 +33,17 @@ const GOOGLE_ERROR_MESSAGES: Record<string, string> = {
 const GENERAL_ERROR_MESSAGES: Record<string, string> = {
   account_delete_failed: M.errorAccountDeleteFailed,
   notification_logout_failed: M.errorNotificationLogoutFailed,
+  plan_reminder_save_failed: N.planReminderSaveFailed,
 };
 
 export default async function SettingsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ connected?: string; error?: string }>;
+  searchParams: Promise<{
+    connected?: string;
+    error?: string;
+    planReminder?: string;
+  }>;
 }) {
   const supabase = await createClient();
   const sessionUser = await getSessionUser(supabase);
@@ -45,13 +54,19 @@ export default async function SettingsPage({
 
   // Google連携の凍結中(フラグOFF)は連携セクションを出さず、トークンも読まない(P2-5)
   const googleEnabled = isGoogleIntegrationEnabled();
-  // searchParams の解決とトークン取得は互いに独立なので並列化する(P6-1)
-  const [{ connected, error }, tokenResult] = await Promise.all([
-    searchParams,
-    googleEnabled
-      ? getGoogleRefreshToken(sessionUser.id)
-      : Promise.resolve(null),
-  ]);
+  const [{ connected, error, planReminder }, tokenResult, profile] =
+    await Promise.all([
+      searchParams,
+      googleEnabled
+        ? getGoogleRefreshToken(sessionUser.id)
+        : Promise.resolve(null),
+      supabase
+        .from("profiles")
+        .select("plan_reminder_mode")
+        .eq("id", sessionUser.id)
+        .single(),
+    ]);
+  const reminderMode = profile.data?.plan_reminder_mode;
   const errorMessage = error
     ? (GENERAL_ERROR_MESSAGES[error] ??
       (googleEnabled ? (GOOGLE_ERROR_MESSAGES[error] ?? null) : null))
@@ -104,6 +119,45 @@ export default async function SettingsPage({
       <section className="border-line bg-surface flex flex-col gap-3 rounded-lg border p-4">
         <h2 className="text-base font-semibold">{N.sectionHeading}</h2>
         <NotificationSettings />
+        <div className="border-line flex flex-col gap-2 border-t pt-3">
+          <p className="text-ink-muted text-sm">{N.planReminderDescription}</p>
+          {isReminderMode(reminderMode) ? (
+            <form
+              action={savePlanReminderMode}
+              className="flex flex-wrap items-end gap-2"
+            >
+              <label className="flex min-w-0 flex-col gap-1 text-sm">
+                {N.planReminderSetting}
+                <select
+                  name="mode"
+                  defaultValue={reminderMode}
+                  className="border-line bg-surface rounded-control min-h-11 border px-3"
+                >
+                  {Object.entries(N.planReminderModes).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="submit"
+                className="border-line hover:bg-ink/5 rounded-control min-h-11 border px-4 text-sm font-medium"
+              >
+                {N.planReminderSave}
+              </button>
+            </form>
+          ) : (
+            <p role="alert" className="text-danger text-sm">
+              {N.planReminderUnavailable}
+            </p>
+          )}
+          {planReminder === "saved" ? (
+            <p role="status" className="text-success text-sm">
+              {N.planReminderSaved}
+            </p>
+          ) : null}
+        </div>
       </section>
 
       <section className="border-line bg-surface flex flex-col gap-3 rounded-lg border p-4">
