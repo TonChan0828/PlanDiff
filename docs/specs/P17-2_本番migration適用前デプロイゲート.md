@@ -5,6 +5,8 @@
 - 運用手順: [docs/運用/P17-2_本番migration適用前デプロイゲート.md](../運用/P17-2_本番migration適用前デプロイゲート.md)
 - 指示資料: なし(`docs/指示資料/` は `README.md` のみ)
 
+> 2026-12-05: 「本番migrationを自動適用しない」部分は [P17-3](P17-3_本番migrationの自動適用.md) で置き換えた。S6のうち「適用コマンドを含まない」検証も、P17-3 S13に置き換えた。
+
 ## 目的
 
 本番Supabaseへmigrationを適用する前に、mainのアプリケーションコードだけが本番ドメインへ公開される状態を防ぐ。GitHub Actionsは本番のmigration履歴を読み取り照合し、Vercel Deployment Checksが成功するまで本番ドメインへの昇格を保留する。

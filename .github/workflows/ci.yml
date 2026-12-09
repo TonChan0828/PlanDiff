@@ -160,6 +160,9 @@ jobs:
           trap - EXIT
       - name: Verify local migration history
         run: node scripts/check-migration-history.mjs --local
+      - name: Verify automatic migration apply against the disposable database
+        if: github.job == 'integration_first'
+        run: node scripts/verify-migration-apply.mjs --disposable
       # マイグレーションとコミット済みの型がずれていたら落とす(G-114)。
       # 直すときは、ローカルで `npm run db:types` を実行して生成物をコミットする。
       - name: Verify generated database types are up to date
