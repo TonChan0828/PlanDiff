@@ -24,7 +24,7 @@ SupabaseではCI用に権限を絞ったScoped Personal Access Tokenを使う。
 
 承認が必要なのにRequired reviewersを確認できない場合、`Plan production migrations` は失敗する。
 
-Supabase DashboardのGitHub Integrationによる自動適用は無効にする。初回の自動実行の前に、`npx supabase db push --linked --dry-run` で意図しない未適用migrationがないことを確認する。
+Supabase DashboardのGitHub Integrationによる自動適用は無効にする(Dashboardの設定はリポジトリからは読めない。P17-3のPRを承認することで、無効の確認を済ませたものとする)。初回の自動実行の前に、`npx supabase db push --linked --dry-run` で意図しない未適用migrationがないことを確認する。
 
 ### Vercel Deployment Checks
 

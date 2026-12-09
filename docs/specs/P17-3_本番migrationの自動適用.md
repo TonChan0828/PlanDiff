@@ -93,11 +93,12 @@ Supabase の GitHub Integration に適用を任せる方式は、Vercel の昇�
   - 適用中は旧コードが動くため、列の削除・改名は「追加 → コード切り替え → 削除」の別々の PR に分けること
 - `docs/開発計画.md` に P17-3 を追加する。
 
-### 7. ユーザーが行う設定(マージ前)
+### 7. マージ前の設定
 
-1. `production-migration-approval` Environment を作成し、§4 のとおり設定する。
-2. Supabase Dashboard で GitHub Integration による自動適用が無効なことを確認する。
-3. `npx supabase db push --linked --dry-run` で、本番に未適用の migration がないことを確認する(初回の自動実行で意図しない適用が起きないようにする)。
+1. `production-migration-approval` Environment を作成し、§4 のとおり設定する。**2026-12-09 に Claude が実施した**(承認者 `TonChan0828`、Prevent self-review 無効、`main` のみ、secrets なし)。
+2. Supabase の GitHub Integration による自動適用が無効なこと。**Dashboard の設定は Claude から読めない**ため、あなたがこの PR を承認(マージ)することで、「無効であることを確認した」ものとして扱う。状況証拠として、migration を含む #150 に Supabase の check がなく、リポジトリに Webhook がなく、Supabase のブランチ一覧が空であることを確認した(2026-12-09)。
+   - 有効だった場合の影響: ワークフローとは別に Supabase が migration を適用し、**破壊的な変更が承認なしで流れうる**。この経路はリポジトリ側では止められない。
+3. 本番に未適用の migration がないこと。**2026-12-09 に Claude が確認した**(`migration list --linked` で全19件が一致、`db push --linked --dry-run` が「Remote database is up to date.」。本番へは書き込んでいない)。
 
 ## スコープ外
 
