@@ -1,6 +1,6 @@
 # 本番migration適用前のデプロイゲート
 
-P17-2は、本番Supabaseのmigration履歴がリポジトリと一致した後にだけ、VercelのProduction deploymentを本番ドメインへ昇格させる。GitHub Actionsは履歴を読むだけで、migrationを適用しない。
+`main` へのマージ後、GitHub Actionsが本番Supabaseへ未適用のmigrationを適用し、履歴がリポジトリと一致した後にだけ、VercelのProduction deploymentを本番ドメインへ昇格させる([P17-3](../specs/P17-3_本番migrationの自動適用.md))。データを失う可能性がある変更は、承認するまで適用しない。
 
 ## 初回設定
 
@@ -16,6 +16,16 @@ P17-2は、本番Supabaseのmigration履歴がリポジトリと一致した後�
 
 SupabaseではCI用に権限を絞ったScoped Personal Access Tokenを使う。値をGitHub Actionsのログやコードへ貼り付けない。
 
+### 承認用の GitHub Environment(P17-3)
+
+1. **Settings → Environments** で `production-migration-approval` を作成する。
+2. **Required reviewers** にリポジトリ所有者を設定する。**Prevent self-review** は無効にする。
+3. Deployment branchesを `main` のみに制限する。secretsは登録しない。
+
+承認が必要なのにRequired reviewersを確認できない場合、`Plan production migrations` は失敗する。
+
+Supabase DashboardのGitHub Integrationによる自動適用は無効にする(Dashboardの設定はリポジトリからは読めない。P17-3のPRを承認することで、無効の確認を済ませたものとする)。初回の自動実行の前に、`npx supabase db push --linked --dry-run` で意図しない未適用migrationがないことを確認する。
+
 ### Vercel Deployment Checks
 
 1. Vercel ProjectのGit設定でGitHub repository連携を確認する。
@@ -27,17 +37,25 @@ SupabaseではCI用に権限を絞ったScoped Personal Access Tokenを使う。
 
 ## migrationを含む変更の運用
 
-1. mainへの変更をmergeすると `Production migration readiness` が起動し、Production Supabaseの履歴と `supabase/migrations/` のtimestampを比較する。
-2. checkが成功するまでVercelはbuildを本番ドメインへaliasしない。
-3. checkが失敗したらGitHub Actions runを開き、不一致または認証設定を確認する。CLIの接続・出力エラーは秘密情報を伏せた固定エラーとして表示される。
-4. 未適用migrationが原因なら、SQLと対象環境を確認し、必要に応じて `npx supabase db push --linked --dry-run` で適用予定を確認する。その後、本番適用を承認された利用者が `npx supabase db push --linked` を実行する。
-5. 同じcommitに紐づく失敗したActions runを **Re-run jobs** する。ただし、Vercel 側で check が「失敗」と確定した deployment は、Re-run で成功しても自動では本番ドメインへ昇格しないことがある(2026-10-25 に確認。2026-11-21 は Re-run のあとの `vercel promote` が 409(昇格済み)だったが、自動で昇格したのか、別の手順によるのかはログから分からない)。
-   そのため、Re-run のあとに必ず次で確認する:
-   - `vercel inspect plandiff.vercel.app` で、本番ドメインが対象の deployment を指しているかを見る
-   - 指していなければ `vercel promote <deployment-url>` で昇格する。`409 already the current production deployment` は昇格済みを意味する
-   - **未適用の migration は、マージ前に本番へ適用する**のが最も確実(ゲートの失敗と再実行そのものを避けられる)
+**マージすると本番に適用される。** SQLはPRで確認する。
 
-本番migrationを自動適用しない。`migration repair` も自動実行しない。
+1. mainへのmergeで `Production migration readiness` が起動する。
+2. `Plan production migrations` が、本番との差から未適用のmigrationを特定し、破壊的な変更かを判定する。結果はrunのsummaryに出る。
+3. 破壊的な場合だけ `Approve destructive migrations` が承認待ちになる。summaryとSQLファイルを確認し、**Review deployments** で承認または却下する。
+4. `Production migration history` が `supabase db push` で適用し、履歴を照合する。成功するとVercelが本番ドメインへ昇格する。
+
+承認が必要になる変更は、テーブル・スキーマ・型・ビューの削除、列の削除と型変更、改名、関数の削除、直接実行する `truncate` / `delete` / `update`、RLSの無効化、`anon` へのgrant、`do` ブロック、解析できないSQL。判定は簡易な解析なので、取りこぼしがありうる。
+
+承認待ちの間は、後続のmergeのrunも待たされ、本番への公開が止まる。
+
+### 失敗・却下したとき
+
+- **適用の失敗**: ログには固定のエラー文、ファイル名、SQLSTATEだけが出る(リポジトリが公開のため)。詳しい原因はSupabaseのログで確認する。失敗したファイルは取り消されるが、先に成功したファイルは適用されたまま残る。修正はPRで行う。自動の再試行・修復はしない。
+- **却下**: migrationを修正するPRをmergeする。未適用のファイルが残っていれば、次のrunで再び判定される。
+- **手動で復旧する場合**: `npx supabase db push --linked --dry-run` で予定を確認してから `npx supabase db push --linked` を実行し、runを **Re-run jobs** する。
+- Re-runで成功しても、Vercel側でcheckが失敗と確定したdeploymentは自動で昇格しないことがある。`vercel inspect plandiff.vercel.app` で本番ドメインの指す先を確認し、違えば `vercel promote <deployment-url>` を実行する(`409 already the current production deployment` は昇格済み)。
+
+`migration repair` は自動実行しない。戻すときは、打ち消すmigrationを追加する。
 
 ## このcheckが確認する範囲と、確認しないもの
 

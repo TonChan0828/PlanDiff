@@ -17,6 +17,13 @@ description: Use when creating or changing ANY database table, column, index, RL
 5. `npm run db:types` でDB型を再生成し、`lib/supabase/database.types.ts` の差分を同じコミットに含める(CIが差分を検出する)。RPCの引数にnullを渡す場合は `nullableRpcArg`(`lib/supabase/types.ts`)を使う
 6. アプリコード(型・クライアント)を変更する
 
+## 本番への適用(P17-3)
+
+- **`main` へマージすると本番に適用される。** `db push` の手作業はない。SQLはPRで確認しきる
+- 適用が終わって昇格するまで、旧コードが新しいスキーマで動く。列の削除・改名は「追加 → コード切り替え → 削除」の別々のPRに分ける
+- 破壊的な変更(`scripts/classify-migrations.mjs` の規則)はマージ後に承認待ちになる。PRの説明に、承認が必要になることと理由を書く
+- 適用済みのmigrationファイルは編集しない。直すときは新しいmigrationを追加する
+
 ## このプロジェクトのRLSパターン(必須)
 
 ```sql

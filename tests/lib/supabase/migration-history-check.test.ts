@@ -108,7 +108,9 @@ describe("本番migration履歴ゲート", () => {
     ).not.toThrow();
   });
 
-  it("S6: production workflowはmain/manualのみで起動し、DBを書き換えない", () => {
+  // P17-3 で本番適用を自動化したため、「DBを書き換えない」の検証は
+  // migration-workflow.test.ts の禁止操作の検証へ置き換えた。
+  it("S6: production workflowはmain/manualのみで起動する", () => {
     const workflow = readFileSync(
       ".github/workflows/production-migration-gate.yml",
       "utf8",
@@ -122,7 +124,6 @@ describe("本番migration履歴ゲート", () => {
     expect(workflow).toMatch(/workflow_dispatch:/);
     expect(workflow).toMatch(/environment:\s*production-migration-check/);
     expect(workflow).toMatch(/Production migration history/);
-    expect(workflow).not.toMatch(/supabase\s+(?:db\s+push|migration\s+repair)/);
     expect(operationsGuide).toMatch(/Deployment Checks/);
     expect(operationsGuide).toMatch(/SUPABASE_ACCESS_TOKEN/);
     expect(operationsGuide).toMatch(/Force Promote/);
